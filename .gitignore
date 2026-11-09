@@ -3,3 +3,6 @@ module.zip
 .DS_Store
 DESIGN.md
 README-EDITS.md
+
+# The change-request log is kept locally, not published with the module.
+CHANGE-REQUESTS.md
