@@ -85,6 +85,11 @@
           <input type="checkbox" class="name-enabled" {{#if nameEnabled}}checked{{/if}} />
           <span>{{localize "TR.Name.EnableRandomization"}}</span>
         </label>
+        {{#if showGuisesButton}}
+        <button type="button" class="tr-open-guises" data-action="openGuises" data-tooltip="{{localize "TR.Name.GuisesTitle"}}">
+          <i class="fas fa-mask"></i> {{localize "TR.Name.Guises"}}
+        </button>
+        {{/if}}
       </div>
       <p class="hint">{{localize "TR.Name.EnableHint"}}</p>
     </div>
@@ -447,6 +452,15 @@
       </div>
       <p class="hint">{{localize "TR.Skill.WipeExistingHint"}}</p>
     </div>
+
+    {{#unless isDefaults}}
+    <div class="settings-section skill-apply-section {{#unless skillEnabled}}disabled{{/unless}}">
+      <button type="button" class="skill-apply-btn" data-action="applySkillsToActor" title="{{localize "TR.Skill.ApplyTitle"}}" {{#unless skillEnabled}}disabled{{/unless}}>
+        <i class="fas fa-user-pen"></i> {{localize "TR.Skill.Apply"}}
+      </button>
+      <p class="hint">{{localize "TR.Skill.ApplyHint"}}</p>
+    </div>
+    {{/unless}}
   </div>
   {{/if}}
 

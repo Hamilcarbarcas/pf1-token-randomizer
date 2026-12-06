@@ -21,6 +21,7 @@ A Foundry VTT module for the **Pathfinder 1e** system that randomizes **ability 
 - **World defaults.** A *Token Randomizer Defaults* menu (in module settings) sets the baseline applied to every new actor. A separate *Token Randomizer Lists* menu manages the name database and adjective lists, a *Token Randomizer Stat Methods* menu adds custom ability-score arrays and dice formulas, and *Skill Profiles* / *Subskill Groups* menus manage the skill randomizer's saved settings and speciality lists.
 - **Only touches unlinked tokens.** Linked tokens (which share the actor's real data) are never modified. Re-randomization is suppressed when a token is recreated by a scene/region teleport.
 - **Obscured NPC names** *(optional)*. Show players an alternate name for a token unless they have at least **Observer** permission on it — substituted in chat and the combat tracker. Configured per name component, with a per-token override. See [Obscured NPC names](#obscured-npc-names).
+- **Guises** *(optional, with obscured names)*. Switchable presentations for a token: a name (keeping its randomized parts), a disposition and a Visage, flipped from a mask button on the token HUD. See [Guises](#guises).
 
 ---
 
@@ -132,7 +133,7 @@ Databases from before the `type` column keep working — entries without a type 
 
 #### Obscured NPC names
 
-Enable **Obscured NPC Names** under **Game Settings → Configure Settings → PF1 Token Randomizer** to let a token show a different name to players who don't have at least **Observer** permission on it. GMs and observers always see the real name; everyone else sees the obscured one — substituted in **chat message headers** and the **combat tracker**.
+Enable **Obscured Names & Guises** under **Game Settings → Configure Settings → PF1 Token Randomizer** to let a token show a different name to players who don't have at least **Observer** permission on it. GMs and observers always see the real name; everyone else sees the obscured one — substituted in **chat message headers**, the **combat tracker** and the **nameplate**.
 
 When the setting is on, every component in the Name builder gains a **Visibility** control:
 
@@ -147,6 +148,38 @@ For linked or named tokens that don't go through the placement builder — or an
 **On-hover reveal.** A **Show Obscured Name on Hover** sub-setting (on by default) fills a common gap: if you keep NPC display names set to *Hovered by Owner* (so players get no name on mouse-over), a player who hovers — or Alt-highlights — such a token will see its **obscured** name instead of nothing. A token whose components are all *Both names* counts too: players see the same name observers do. It only fills the gap: tokens whose display mode already shows everyone a name are left as-is, so this never reveals a name the display mode was hiding on purpose.
 
 > **This is a presentation-layer feature, not a security boundary.** The token's real name is still sent to every client, so a determined player can read it via the browser console. It hides the name in the normal interface, nothing more.
+
+#### Guises
+
+A **guise** is a ready-made way for a token to present itself to players: a name, optionally a disposition, and optionally a [Visage](https://foundryvtt.com/packages/visage) for its art. Set up a few per actor and switch between them from the token HUD as the scene unfolds. Guises need **Enable Obscured Names & Guises**.
+
+*Example: a lycanthrope.* Guise **Wolf** (name *Wolf*, neutral, wolf art) reveals to guise **Lycanthrope (wolf form)** (real name, hostile, wolf art). Players meet "Stoic Wolf"; you turn it hostile when it attacks; one click later they see "Stoic Lycanthrope", still in wolf form.
+
+**The mask button** sits on the token HUD (right column, GM only). It shows for tokens with guises or an obscured name, and for any token no player owns.
+
+- **Left-click** reveals: the token switches to its current guise's *Reveals to* entry (True form unless set). Left-click again to go back to the last guise that hid the name.
+- **Right-click** opens the menu: every entry with the name players would see, a **Custom name** box for a one-off name, **disposition** buttons (friendly, neutral, hostile, secret), and **Edit guises**.
+- The tooltip shows what players currently see. The button is highlighted while the real name is hidden.
+- With several tokens selected (including the one the HUD is on), the menu and the reveal act on all of them. A guise only applies to tokens whose actor has it.
+
+The menu lists:
+
+- **True form** – the real name. Removes the guise's Visage.
+- **Default** – the obscured name the Name tab built when the token was placed, if any.
+- **Your guises.**
+- **Custom** – the last name typed into the Custom name box.
+
+**Setting up guises.** Click **Edit guises** in the menu, or the **Guises** button on the Randomizer dialog's Name tab. Guises live on the actor, so every token placed from it has them. For each guise:
+
+- **Name** – *Custom* shows players the name you type; *Real name* shows the token's real name (for a revealed form that keeps its disguise art). **Keep rolled parts** rebuilds the token's randomized name with your text in place of the *Actor Name* component, so "Stoic Lycanthrope" with guise *Wolf* shows "Stoic Wolf". Components set to *Real name only* drop out, as they do in the obscured name. If the name has no Actor Name component, or the token was placed before guises existed, the text is used as typed.
+- **Disposition** – set when the guise is applied, or left as is. It is not undone when the guise ends.
+- **Reveals to** – where left-click goes from this guise.
+- **Visage** – applied with the guise and removed when it ends; other Visage layers on the token are left alone. Pick a Visage that changes only the look: one that sets a disposition overrides the guise and the disposition buttons while it is active, and one that sets a name renames the token for you too. The editor warns about both.
+- **Start as** (top of the editor) – what a newly placed token starts as. *Default* keeps the Name tab's behavior.
+
+**Nameplates.** While a guise hides the name, the token's display mode switches to its owner-only version (*Hovered by Anyone* becomes *Hovered by Owner*, *Always for Everyone* becomes *Always for Owner*), so you keep seeing the real name and players see the guise name where they would have seen a name before. Revealing restores the mode. If the display mode hid the name from players, revealing sets it to *Hovered by Anyone*, and hiding again puts it back.
+
+**Chat.** A message keeps the name players saw when it was posted, so a reveal doesn't rename the token in older messages. You see the real name followed by "(as Stoic Wolf)". Messages posted before this version follow the token's current name.
 
 ### Skills
 
@@ -211,6 +244,17 @@ That's the difference between excluding a skill and setting its group's weight t
 Turn it **on** to zero every skill before dealing, so the result is the roll and nothing else — the right choice for a bare NPC you want fully generated. Either way, excluded skills are never cleared, and the max-ranks cap applies to the running total, so adding on top still can't take a skill past its maximum.
 
 If nothing in your configuration can actually receive a rank — an empty list with class skills switched off — the randomizer leaves the actor's skills completely untouched rather than clearing them.
+
+#### Applying to the actor
+
+**Apply to Actor**, at the bottom of the Skills tab, rolls ranks onto the **base actor** right away instead of waiting for a token to be placed. It's the quick way to fill in a statblock: configure the tab, click the button, and the sheet has its skills. It uses the tab exactly as shown, including changes you haven't saved yet, and doesn't save them for you. Like the rest of the tab, it needs **Enable skill randomization** ticked. It isn't offered in Configure Defaults, which has no actor.
+
+A confirmation shows the actor's budget and how much of it is already spent, then offers two ways to apply:
+
+- **Fill Unspent** keeps every rank the actor has and deals only its unspent points on top.
+- **Clear and Refill** zeroes every skill (excluded skills keep theirs) and deals the whole budget from scratch.
+
+The button that matches your **Clear existing ranks first** setting is preselected, but the choice made here applies only to this click. If the tab is still enabled when you save, placed tokens roll as well; with the base actor's points already spent, **Fill Unspent** tokens have nothing left to add.
 
 #### Craft, Perform, Profession, Art and Lore
 
@@ -328,6 +372,15 @@ tr.getDisplayName(tokenDoc, user = game.user);      // obscured name if the gate
 tr.getSpeakerDisplayName(speaker, user = game.user); // same, resolved from a ChatMessage speaker (falls back to alias)
 tr.shouldObscure(tokenDoc, user = game.user);       // boolean: is the obscure gate active for this user?
 tr.getObscuredName(tokenDoc);                        // the raw stored obscured name, or ""
+tr.getMessageDisplayName(message, tokenDoc, user = game.user); // the name shown when the message was posted
+
+tr.applyGuise(tokenDoc, entryId, { customName });   // "true", "default", "custom" or a guise id
+tr.revealGuise(tokenDoc);                           // what left-clicking the mask button does
+tr.setDisposition(tokenDoc, CONST.TOKEN_DISPOSITIONS.HOSTILE);
+tr.getGuises(actorOrToken);                         // { list, start }
+tr.getGuiseEntries(tokenDoc);                       // menu entries, with the name players would see
+tr.getActiveGuise(tokenDoc);                        // the active entry id
+tr.openGuiseEditor(actor);
 
 tr.encounters.open(encounterId?);        // the picker, or one encounter directly
 tr.encounters.pilesFromTokens(tokens?);  // turn tokens into Item Piles loot piles

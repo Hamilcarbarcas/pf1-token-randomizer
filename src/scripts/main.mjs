@@ -39,6 +39,14 @@ import { TokenRandomizerStatMethods } from "./apps/stat-methods.mjs";
 import { TokenRandomizerSkillProfiles } from "./apps/skill-profiles.mjs";
 import { TokenRandomizerSubSkillGroups } from "./apps/subskill-groups.mjs";
 import { defineDualRange } from "../common/elements/dual-range.mjs";
+import {
+  buildStamp, getDisplayName, getMessageDisplayName, getObscuredName, getSpeakerDisplayName,
+  isNameHidden, refreshObscuredSurfaces, shouldObscure, speakerToken, stampEntry,
+} from "./names/obscure.mjs";
+import { PLACEMENT_FLAGS, activeEntryId, entriesFor, getGuiseConfig, guiseActorFor } from "./guises/data.mjs";
+import { applyGuise, applyStartGuise, revealGuise, setDisposition } from "./guises/engine.mjs";
+import { registerGuiseHud } from "./guises/hud.mjs";
+import { GuiseEditor } from "./guises/editor.mjs";
 
 // ─── Header Button Hook ────────────────────────────────────────────────────────
 
@@ -80,6 +88,22 @@ async function scrubPrototypeFlag(actor) {
   return true;
 }
 
+/** Per-placement guise flags present on an actor's prototype token (DESIGN-GUISES §9.1). */
+function prototypeGuiseFlags(actor) {
+  const flags = actor?.prototypeToken?.flags?.[MODULE_ID] ?? {};
+  return PLACEMENT_FLAGS.filter(k => flags[k] !== undefined);
+}
+
+/** Remove per-placement guise flags from an actor's prototype token. Silent: no notice. */
+async function scrubPrototypeGuiseFlags(actor) {
+  const keys = prototypeGuiseFlags(actor);
+  if (!keys.length) return false;
+  const update = {};
+  for (const k of keys) update[`prototypeToken.flags.${MODULE_ID}.-=${k}`] = null;
+  await actor.update(update);
+  return true;
+}
+
 // The assignment itself passes noHook:true, which suppresses preUpdateActor — the
 // post-update hook still fires, so catch it there. Only the acting GM cleans up, so
 // concurrent GMs don't race on the same write.
@@ -88,6 +112,7 @@ Hooks.on("updateActor", async (actor, change, options, userId) => {
   if (!game.user?.isGM) return;
   if (!("prototypeToken" in (change ?? {}))) return;
 
+  await scrubPrototypeGuiseFlags(actor);
   if (await scrubPrototypeFlag(actor)) {
     ui.notifications?.info(game.i18n.format("TR.Notif.PrototypeScrubbed", { name: actor.name }));
   }
@@ -98,6 +123,31 @@ Hooks.on("updateActor", async (actor, change, options, userId) => {
 Hooks.on("createToken", async (tokenDoc, options, userId) => {
   if (game.userId !== userId) return;
   if (!game.user?.isGM) return;
+
+  // Guise flags copied from a contaminated prototype describe another token: drop them
+  // here too, so this token gets its own start guise (DESIGN-GUISES §9.1).
+  const inheritedGuise = prototypeGuiseFlags(tokenDoc.baseActor);
+  if (inheritedGuise.length) {
+    await scrubPrototypeGuiseFlags(tokenDoc.baseActor);
+    const update = {};
+    for (const k of inheritedGuise) update[`flags.${MODULE_ID}.-=${k}`] = null;
+    await tokenDoc.update(update);
+  }
+  // A token recreated by a region teleport already carries its guise state.
+  const hadGuise = tokenDoc.getFlag(MODULE_ID, "guise") !== undefined;
+
+  await randomizeOnPlacement(tokenDoc);
+
+  if (!hadGuise && game.settings.get(MODULE_ID, "enable-obscured-npc-names")) {
+    try {
+      await applyStartGuise(tokenDoc);
+    } catch (err) {
+      console.error(`${LOG} Start guise failed.`, err);
+    }
+  }
+});
+
+async function randomizeOnPlacement(tokenDoc) {
   if (tokenDoc.actorLink) return;
   // Vehicles, traps, haunts and the like never get a config button, so they must never
   // be randomized off the world defaults either.
@@ -126,7 +176,7 @@ Hooks.on("createToken", async (tokenDoc, options, userId) => {
   if (isAnyRandomizerEnabled(tokenDoc.actor)) {
     await tokenDoc.setFlag(MODULE_ID, "randomized", true);
   }
-});
+}
 
 // ─── Token Config: Obscured-name controls (Identity tab) ─────────────────────────
 // Injects a per-token override into the token configuration so a GM can flip obscuring
@@ -174,61 +224,47 @@ Hooks.on("renderTokenConfig", (app, html) => {
   app.setPosition?.({ height: "auto" });
 });
 
-// ─── Obscured-name display substitution ──────────────────────────────────────────
-// Real-name-primary model: `token.name` is always the true name; users without at
-// least Observer permission are shown the stored obscured name at DISPLAY time, per
-// client. Every surface funnels through the one `shouldObscure` gate below, so adding
-// the canvas nameplate later is just another call site — no new policy logic.
+// ─── Guises (DESIGN-GUISES) ──────────────────────────────────────────────────────
+// The token HUD button and menu replace the old obscure toggle (§7).
 
-/** The obscured name stored on a token, or "" when none/blank. */
-function getObscuredName(tokenDoc) {
-  return tokenDoc?.getFlag?.(MODULE_ID, "obscuredName") || "";
-}
+registerGuiseHud();
 
-/**
- * Whether `user` should see `tokenDoc`'s obscured name instead of its real one. True
- * only when: the feature is on, the token opts in (`obscure` flag truthy), a non-empty
- * obscured name exists, and the user lacks Observer permission on the token's actor.
- * GMs always hold Observer, so they always see the real name.
- */
-function shouldObscure(tokenDoc, user = game.user) {
-  if (!tokenDoc) return false;
-  if (!game.settings.get(MODULE_ID, "enable-obscured-npc-names")) return false;
-  if (!tokenDoc.getFlag?.(MODULE_ID, "obscure")) return false;
-  if (!getObscuredName(tokenDoc)) return false;
-  const actor = tokenDoc.actor;
-  if (!actor) return false;
-  return !actor.testUserPermission(user, "OBSERVER");
-}
+// Names already on screen were substituted when they rendered, so a change to what a
+// token presents must redraw them: the token HUD on the GM's side, and the chat headers,
+// combat tracker and nameplate on the clients whose view changes.
+const PRESENTATION_FLAGS = ["obscure", "obscuredName", "guise", "customName", "lastHidden", "defaultName"];
+Hooks.on("updateToken", (tokenDoc, changes) => {
+  const flagChanges = changes.flags?.[MODULE_ID] ?? {};
+  const flagsTouched = PRESENTATION_FLAGS.some(k => k in flagChanges || `-=${k}` in flagChanges);
+  if (!flagsTouched && !("disposition" in changes) && !("displayName" in changes)) return;
 
-/** Resolve a chat message's speaker to its TokenDocument, or null. */
-function speakerToken(message) {
-  const speaker = message?.speaker;
-  if (!speaker?.token) return null;
-  const scene = speaker.scene ? game.scenes.get(speaker.scene) : null;
-  return scene?.tokens.get(speaker.token) ?? null;
-}
+  const hud = canvas.tokens?.hud;
+  if (hud?.rendered && hud.document === tokenDoc) hud.render();
 
-/**
- * The name `user` should see for `tokenDoc`: its obscured name when the obscure
- * gate applies, otherwise its real `token.name`. This is the single authoritative
- * entry point other modules/macros should call so they never leak the real name.
- */
-function getDisplayName(tokenDoc, user = game.user) {
-  if (!tokenDoc) return "";
-  return shouldObscure(tokenDoc, user) ? getObscuredName(tokenDoc) : (tokenDoc.name ?? "");
-}
+  if (!flagsTouched) return;
+  if (!game.settings.get(MODULE_ID, "enable-obscured-npc-names")) return;
+  // Users with Observer always see the real name, so nothing they see has changed.
+  if (tokenDoc.actor?.testUserPermission(game.user, "OBSERVER")) return;
+  refreshObscuredSurfaces(tokenDoc);
+});
 
-/**
- * Convenience wrapper resolving a chat-message speaker to the name `user` should see.
- * Falls back to the speaker's stored alias when there is no token to obscure.
- */
-function getSpeakerDisplayName(speaker, user = game.user) {
-  const scene = speaker?.scene ? game.scenes.get(speaker.scene) : null;
-  const tokenDoc = speaker?.token && scene ? scene.tokens.get(speaker.token) : null;
-  if (tokenDoc && shouldObscure(tokenDoc, user)) return getObscuredName(tokenDoc);
-  return speaker?.alias ?? tokenDoc?.name ?? "";
-}
+// Re-render the open HUD when its actor's guise list changes.
+Hooks.on("updateActor", (actor, changes) => {
+  if (!changes.flags?.[MODULE_ID] || !("guises" in changes.flags[MODULE_ID])) return;
+  const hud = canvas.tokens?.hud;
+  if (hud?.rendered && guiseActorFor(hud.document) === actor) hud.render();
+});
+
+// §8.2: record what non-observers see for each token a message names.
+Hooks.on("preCreateChatMessage", (message) => {
+  if (!game.settings.get(MODULE_ID, "enable-obscured-npc-names")) return;
+  try {
+    const stamp = buildStamp(message);
+    if (stamp.length) message.updateSource({ [`flags.${MODULE_ID}.shownAs`]: stamp });
+  } catch (err) {
+    console.error(`${LOG} Chat name stamp failed.`, err);
+  }
+});
 
 // Public API so other modules/macros can resolve obscured names through the one gate
 // above, instead of re-implementing the policy (and risking a real-name leak).
@@ -240,6 +276,16 @@ Hooks.once("setup", () => {
     shouldObscure,
     getDisplayName,
     getSpeakerDisplayName,
+    // DESIGN-GUISES §8.3: the name shown when a message was posted.
+    getMessageDisplayName,
+    // DESIGN-GUISES §10 phase 1.
+    applyGuise,
+    revealGuise,
+    setDisposition,
+    getGuises: (doc) => getGuiseConfig(doc?.documentName === "Token" ? guiseActorFor(doc) : doc),
+    getGuiseEntries: entriesFor,
+    getActiveGuise: activeEntryId,
+    openGuiseEditor: (actor) => GuiseEditor.open(actor),
     // Resolved per-actor name config (defaults + migration applied), for console checks
     // of which segments are hidden from non-observers.
     getActorNameRandomizerSettings,
@@ -403,18 +449,32 @@ Hooks.once("ready", () => {
   seedKnownSubSkills().catch(err => console.error(`${LOG} Seeding speciality lists failed.`, err));
 });
 
-// Chat: swap the speaker name in the message header (core `<h4 class="message-sender">`)
-// for non-observers. Header only in v1 — scanning the card body is deferred.
+// Chat header (core `<h4 class="message-sender">`): non-observers see the name that was
+// showing when the message was posted (DESIGN-GUISES §8.3); the GM gets an "as" cue (§8.4).
 Hooks.on("renderChatMessageHTML", (message, html) => {
   if (!game.settings.get(MODULE_ID, "enable-obscured-npc-names")) return;
   const root = html instanceof HTMLElement ? html : html?.[0];
-  if (!root) return;
-
+  const sender = root?.querySelector(".message-sender");
   const tokenDoc = speakerToken(message);
-  if (!shouldObscure(tokenDoc)) return;
+  if (!sender || !tokenDoc) return;
 
-  const sender = root.querySelector(".message-sender");
-  if (sender) sender.textContent = getObscuredName(tokenDoc);
+  if (game.user.isGM) {
+    const shown = stampEntry(message, tokenDoc.uuid);
+    if (typeof shown === "string" && shown) {
+      const cue = document.createElement("span");
+      cue.className = "tr-shown-as";
+      cue.textContent = game.i18n.format("TR.Guise.Chat.ShownAs", { name: shown });
+      sender.append(cue);
+    }
+    return;
+  }
+
+  const actor = tokenDoc.actor;
+  if (!actor || actor.testUserPermission(game.user, "OBSERVER")) return;
+  const shown = stampEntry(message, tokenDoc.uuid);
+  if (shown === null) return; // the real name was showing; the alias already holds it
+  if (shown === undefined && !shouldObscure(tokenDoc)) return;
+  sender.textContent = getMessageDisplayName(message, tokenDoc);
 });
 
 // Combat tracker: swap each combatant's displayed name (core `.token-name strong.name`)
@@ -434,20 +494,27 @@ Hooks.on("renderCombatTracker", (app, html) => {
   }
 });
 
-// Canvas nameplate: on hover / Alt-highlight, if the token's display mode leaves the
-// player with NO name (core sets `nameplate.visible = false`), show the obscured name
-// instead. Runs in `refreshToken`, after core's `_refreshState`/`_refreshNameplate`, so
-// it can't be clobbered and there is no real-name flash. Never overrides a name the
-// display mode already grants (guarded by `np.visible`), so tokens set to show everyone
-// a name are left alone.
+// Canvas nameplate for non-observers of a hidden token (DESIGN-GUISES §5.3). Core hides
+// the nameplate (the display mode is an owner variant while a guise hides the name); this
+// shows the presented name instead, per the mode players had before (`presentedDisplay`),
+// or on hover when the Show Obscured Name on Hover setting fills the gap. Runs after core's
+// refresh, so there is no real-name flash; never overrides a nameplate core shows.
 Hooks.on("refreshToken", (token) => {
-  const isHover = token?.hover || token?.layer?.highlightObjects;
-  if (!isHover) return;
-  if (!game.settings.get(MODULE_ID, "obscure-name-on-hover")) return;
-  const np = token.nameplate;
+  const np = token?.nameplate;
   if (!np || np.visible) return;
-  if (!shouldObscure(token.document)) return; // also checks the master setting
-  np.text = getObscuredName(token.document);
+  const doc = token.document;
+  // Flag read first: refreshToken is hot, and settings reads are not free.
+  if (!isNameHidden(doc)) return;
+  if (!shouldObscure(doc)) return;
+  const M = CONST.TOKEN_DISPLAY_MODES;
+  const presented = doc.getFlag(MODULE_ID, "presentedDisplay");
+  const isHover = !!(token.hover || token.layer?.highlightObjects);
+  let show;
+  if (presented === M.ALWAYS) show = true;
+  else if (presented === M.HOVER) show = isHover;
+  else show = isHover && game.settings.get(MODULE_ID, "obscure-name-on-hover");
+  if (!show) return;
+  np.text = getObscuredName(doc);
   np.visible = true;
 });
 

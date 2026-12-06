@@ -108,9 +108,16 @@ function resolveSegment(seg, db, adjDb, actorName) {
 function buildNames(settings, db, adjDb, actorName = "") {
   const realParts = [];
   const obscuredParts = [];
+  // Snapshot of each resolved component, so guises can rebuild the name later
+  // (DESIGN-GUISES §4.1). Actor components carry no value: it is resolved at rebuild.
+  const draws = [];
   for (const seg of settings.segments ?? []) {
     const value = resolveSegment(seg, db, adjDb, actorName);
     const mode = seg.obscure ?? "both";
+    const draw = { type: seg.type, obscure: mode };
+    if (seg.type !== "actor") draw.value = value;
+    if (mode === "dm" && String(seg.obscuredText ?? "").trim()) draw.obscuredText = String(seg.obscuredText).trim();
+    draws.push(draw);
     if (mode === "dm") {
       if (value) realParts.push(value);
       const alt = String(seg.obscuredText ?? "").trim();
@@ -122,7 +129,7 @@ function buildNames(settings, db, adjDb, actorName = "") {
     }
   }
   const join = (parts) => parts.join(" ").replace(/\s+/g, " ").trim();
-  return { real: join(realParts), obscured: join(obscuredParts) };
+  return { real: join(realParts), obscured: join(obscuredParts), draws };
 }
 
 // How many times to re-roll a colliding name before giving up and accepting a duplicate.
@@ -181,10 +188,12 @@ async function randomizeTokenName(tokenDoc) {
   // real name: the toggle is also what lets non-observers see a name on hover where the
   // display mode would show them none. Substitution is gated separately by the global
   // setting; storage here is unconditional so enabling the feature later still works.
-  const update = { name };
+  const update = { name, [`flags.${MODULE_ID}.nameDraws`]: names.draws };
   if (names.obscured) {
     update[`flags.${MODULE_ID}.obscuredName`] = names.obscured;
     update[`flags.${MODULE_ID}.obscure`] = true;
+    // The Default guise entry (DESIGN-GUISES §3.2) survives later guises overwriting obscuredName.
+    if (names.obscured !== name) update[`flags.${MODULE_ID}.defaultName`] = names.obscured;
   }
   await tokenDoc.update(update);
 
@@ -222,48 +231,41 @@ async function randomizeTokenTreasure(tokenDoc) {
 }
 
 /**
- * Deal out skill ranks (DESIGN.md §4). Must run AFTER the ability randomizer: the rank
- * budget reads Intelligence, which that worker may have just rewritten (or nulled), and
- * the actor has re-prepared by the time its `update()` resolves.
+ * Roll skill ranks for one actor and write them (DESIGN.md §4). Shared by token placement
+ * and the dialog's "Apply to actor" button, which differ only in which actor is written
+ * and where `wipe` comes from. Returns a summary for the caller to report on; nothing is
+ * written when `status` is "no-slots".
+ *
+ * `wipe` true zeroes every non-excluded skill and deals the full budget; false keeps the
+ * actor's ranks and deals only its unspent points on top.
  */
-async function randomizeTokenSkills(tokenDoc) {
-  const actor = tokenDoc.actor;
-  if (!actor) return;
-  if (tokenDoc.actorLink) return;
-
-  const settings = getActorSkillRandomizerSettings(actor);
-  if (!settings.enabled) return;
-
-  const skills = actor.system.skills;
-  if (!skills) return;
-
+async function applySkillRanks(actor, settings, { wipe = false } = {}) {
+  const skills = actor?.system?.skills;
   const budget = computeSkillBudget(actor);
   const cap = skillRankCap(actor);
+  const result = { status: "no-slots", budget, cap, dealt: null, alreadySpent: null, spent: 0, assigned: {} };
+  if (!skills) return result;
+
   const slots = buildSkillSlots(actor, settings);
 
   // Bail before touching anything when there is nowhere to put ranks. Clearing is a
   // preparation step for a distribution, not a feature of its own: without this guard,
   // merely ticking "enable" on an unconfigured tab would zero out the statblock's skills.
-  if (!slots.length) {
-    console.warn(`${LOG} Skill randomizer is enabled for ${actor.name} but no skill can receive ranks (empty list, and class skills are off or unavailable). Leaving skills untouched.`);
-    return;
-  }
+  if (!slots.length) return result;
 
-  // Opt-in: an absent key means "don't wipe", matching the shipped default.
-  const wipe = settings.wipeExisting === true;
   const updateData = {};
 
   // Wipe first: without it a statblock's own ranks compound on top of the roll and blow
   // past the legal budget. Excluded skills are skipped entirely, so they keep whatever
-  // the statblock came with — that is the one job exclusion has that a zero weight does
+  // the statblock came with – that is the one job exclusion has that a zero weight does
   // not. Per-actor custom skills are left alone (they are outside this feature's scope).
   if (wipe) {
     const excluded = expandExcludedSkills(settings.excluded, actor);
     for (const [key, skill] of Object.entries(skills)) {
       if (excluded.has(key) || !getSkillRegistry()[key]) continue;
       if (isArbitrarySkill(key)) {
-        // Clear every speciality of a parent that is in play at all — whether it got
-        // there as a list entry or through the class/non-class sweep — so the result is
+        // Clear every speciality of a parent that is in play at all – whether it got
+        // there as a list entry or through the class/non-class sweep – so the result is
         // this roll and nothing else.
         for (const subId of Object.keys(skill?.subSkills ?? {})) {
           updateData[`system.skills.${key}.subSkills.${subId}.rank`] = 0;
@@ -299,21 +301,46 @@ async function randomizeTokenSkills(tokenDoc) {
     if (rank > 0) assigned[m.label] = rank;
   }
 
-  if (!Object.keys(updateData).length) return;
-  await actor.update(updateData);
+  if (Object.keys(updateData).length) await actor.update(updateData);
+  Object.assign(result, { status: "applied", dealt, alreadySpent, spent, assigned });
+  logSkillResult(actor, result);
+  return result;
+}
 
+/** Console report for one skill roll, shared by both callers. */
+function logSkillResult(actor, { budget, cap, dealt, alreadySpent, spent, assigned }) {
   const total = dealt.total;
   if (budget.total === 0) {
     console.warn(`${LOG} Skill randomizer budget is 0 for ${actor.name} (no class items?); ranks cleared only.`);
   } else if (spent < total) {
-    console.warn(`${LOG} Skill randomizer left ${total - spent} of ${total} ranks unspent for ${actor.name} — everything with room is capped or excluded (cap ${cap}/skill).`);
+    console.warn(`${LOG} Skill randomizer left ${total - spent} of ${total} ranks unspent for ${actor.name} – everything with room is capped or excluded (cap ${cap}/skill).`);
   }
   const prior = alreadySpent ? `, ${alreadySpent.total} already spent` : "";
   console.log(`${LOG} Randomized skills for ${actor.name}: ${spent}/${total} ranks (${dealt.adventure} adventure + ${dealt.background} background${prior}), cap ${cap} →`, assigned);
 }
 
+/**
+ * Deal out skill ranks on token placement. Must run AFTER the ability randomizer: the
+ * rank budget reads Intelligence, which that worker may have just rewritten (or nulled),
+ * and the actor has re-prepared by the time its `update()` resolves.
+ */
+async function randomizeTokenSkills(tokenDoc) {
+  const actor = tokenDoc.actor;
+  if (!actor) return;
+  if (tokenDoc.actorLink) return;
+
+  const settings = getActorSkillRandomizerSettings(actor);
+  if (!settings.enabled) return;
+
+  // Opt-in: an absent key means "don't wipe", matching the shipped default.
+  const result = await applySkillRanks(actor, settings, { wipe: settings.wipeExisting === true });
+  if (result.status === "no-slots" && actor.system?.skills) {
+    console.warn(`${LOG} Skill randomizer is enabled for ${actor.name} but no skill can receive ranks (empty list, and class skills are off or unavailable). Leaving skills untouched.`);
+  }
+}
 
 export {
+  applySkillRanks,
   buildNames,
   randomizeTokenAbilityScores,
   randomizeTokenName,

@@ -1,0 +1,79 @@
+<div class="tr-guise-editor-body">
+  <div class="tr-guise-editor-head">
+    <label class="tr-guise-start-row">
+      <span>{{localize "TR.Guise.Editor.StartAs"}}</span>
+      <select class="tr-guise-start">
+        {{#each startOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+      </select>
+    </label>
+    {{#if hasSample}}
+    <button type="button" class="tr-guise-reroll" data-action="reroll" data-tooltip="{{localize "TR.Guise.Editor.Reroll"}}"><i class="fas fa-dice"></i></button>
+    {{/if}}
+  </div>
+  <p class="hint">{{localize "TR.Guise.Editor.StartHint"}}</p>
+
+  <div class="tr-guise-list">
+    {{#each rows}}
+    <div class="tr-guise-row">
+      <div class="tr-guise-row-head">
+        <input type="text" data-field="label" data-index="{{index}}" value="{{label}}" placeholder="{{labelPlaceholder}}" />
+        <button type="button" data-action="moveUp" data-index="{{index}}" {{#if isFirst}}disabled{{/if}} data-tooltip="{{localize "TR.Guise.Editor.MoveUp"}}"><i class="fas fa-chevron-up"></i></button>
+        <button type="button" data-action="moveDown" data-index="{{index}}" {{#if isLast}}disabled{{/if}} data-tooltip="{{localize "TR.Guise.Editor.MoveDown"}}"><i class="fas fa-chevron-down"></i></button>
+        <button type="button" class="tr-guise-delete" data-action="removeGuise" data-index="{{index}}" data-tooltip="{{localize "TR.Guise.Editor.Delete"}}"><i class="fas fa-trash"></i></button>
+      </div>
+
+      <div class="tr-guise-grid">
+        <span class="tr-guise-key">{{localize "TR.Guise.Editor.Name"}}</span>
+        <div class="tr-guise-name">
+          <select data-field="mode" data-index="{{index}}">
+            {{#each modeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+          </select>
+          {{#if isCustom}}
+          <input type="text" data-field="text" data-index="{{index}}" value="{{text}}" placeholder="{{localize "TR.Guise.Editor.NamePlaceholder"}}" />
+          <label class="tr-guise-rolled {{#unless rolledUseful}}tr-guise-dim{{/unless}}" data-tooltip="{{localize "TR.Guise.Editor.RolledHint"}}">
+            <input type="checkbox" data-field="rolled" data-index="{{index}}" {{#if rolled}}checked{{/if}} />
+            {{localize "TR.Guise.Editor.Rolled"}}
+          </label>
+          {{/if}}
+        </div>
+
+        <span class="tr-guise-key">{{localize "TR.Guise.Editor.Disposition"}}</span>
+        <div class="tr-guise-pair">
+          <select data-field="disposition" data-index="{{index}}">
+            {{#each dispOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+          </select>
+          <span class="tr-guise-key">{{localize "TR.Guise.Editor.RevealsTo"}}</span>
+          <select data-field="revealsTo" data-index="{{index}}">
+            {{#each revealOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+          </select>
+        </div>
+
+        {{#if visageOn}}
+        <span class="tr-guise-key">{{localize "TR.Guise.Editor.Visage"}}</span>
+        <select data-field="visage" data-index="{{index}}">
+          {{#each visageOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}
+        </select>
+        {{/if}}
+
+        <span class="tr-guise-key">{{localize "TR.Guise.Editor.PlayersSee"}}</span>
+        <span class="tr-guise-preview {{#if previewIsReal}}is-real{{/if}}">{{preview}}</span>
+      </div>
+
+      {{#each warnings}}
+      <p class="tr-guise-warning"><i class="fas fa-triangle-exclamation"></i> {{this}}</p>
+      {{/each}}
+    </div>
+    {{else}}
+    <p class="hint">{{localize "TR.Guise.Editor.Empty"}}</p>
+    {{/each}}
+  </div>
+
+  <button type="button" class="segment-add-btn tr-guise-add" data-action="addGuise"><strong class="add-plus">+</strong> {{localize "TR.Guise.Editor.Add"}}</button>
+
+  <div class="settings-actions">
+    <div class="action-buttons">
+      <button type="button" class="settings-cancel-btn" data-action="cancel">{{localize "TR.Action.Cancel"}}</button>
+      <button type="button" class="settings-ok-btn" data-action="save">{{localize "TR.Action.Save"}}</button>
+    </div>
+  </div>
+</div>

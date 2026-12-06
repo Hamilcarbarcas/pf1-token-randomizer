@@ -7,10 +7,11 @@ import { ApplicationV2, HandlebarsApplicationMixin } from "../core/appv2.mjs";
 import { promptForText } from "../core/util.mjs";
 import { getAllStatMethods } from "../core/stats.mjs";
 import { buildNameSegmentViewModels, loadAdjectiveLists, loadNameDatabase } from "../names/data.mjs";
-import { DEFAULT_SKILL_WEIGHT, SKILL_ALIASES, aliasSkillKeys, clampGroupWeight, clampSkillWeight, computeSkillBudget, getKnownSubSkillsFor, getSkillRegistry, getSubSkillGroupsFor, groupMembers, isArbitrarySkill, isSkillAlias, skillLabel, skillRankCap, useBackgroundSkills } from "../skills/logic.mjs";
+import { DEFAULT_SKILL_WEIGHT, SKILL_ALIASES, aliasSkillKeys, clampGroupWeight, clampSkillWeight, computeSkillBudget, computeSpentSkillRanks, getKnownSubSkillsFor, getSkillRegistry, getSubSkillGroupsFor, groupMembers, isArbitrarySkill, isSkillAlias, skillLabel, skillRankCap, useBackgroundSkills } from "../skills/logic.mjs";
 import { getActorNameRandomizerSettings, getActorRandomizerSettings, getActorSkillRandomizerSettings, getActorTreasureRandomizerSettings, getDefaultNameRandomizerSettings, getDefaultRandomizerSettings, getDefaultSkillRandomizerSettings, getDefaultTreasureRandomizerSettings, isAnyRandomizerEnabled, normalizeSkillSettings } from "../core/settings.mjs";
-import { buildNames } from "../randomizers/workers.mjs";
+import { applySkillRanks, buildNames } from "../randomizers/workers.mjs";
 import { getSkillProfiles, toSkillProfileConfig } from "../skills/profiles.mjs";
+import { GuiseEditor } from "../guises/editor.mjs";
 
 // ─── Settings Dialog (ApplicationV2, Tabbed) ─────────────────────────────────────
 
@@ -59,7 +60,9 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
       removeExcludedSkill: TokenRandomizerSettings.#onRemoveExcludedSkill,
       toggleBox: TokenRandomizerSettings.#onToggleBox,
       loadSkillProfile: TokenRandomizerSettings.#onLoadSkillProfile,
-      saveSkillProfile: TokenRandomizerSettings.#onSaveSkillProfile
+      saveSkillProfile: TokenRandomizerSettings.#onSaveSkillProfile,
+      applySkillsToActor: TokenRandomizerSettings.#onApplySkillsToActor,
+      openGuises: TokenRandomizerSettings.#onOpenGuises
     }
   };
 
@@ -168,6 +171,7 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
       // Name tab
       nameEnabled: this.draftNameSettings.enabled,
       obscureFeatureEnabled,
+      showGuisesButton: obscureFeatureEnabled && !this.isDefaults,
       nameSegments,
       namePreview,
       obscuredPreview,
@@ -764,6 +768,62 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
   }
 
   /**
+   * Roll the Skills tab's current draft onto the base actor right now, instead of on each
+   * placed token. Uses the draft as shown, saved or not, and does not save it. The
+   * confirmation offers both modes, preselecting the one the "Clear existing ranks first"
+   * box names.
+   */
+  static async #onApplySkillsToActor(event, target) {
+    const actor = this.actor;
+    if (!actor) return;
+    const draft = this.draftSkillSettings;
+    const invalid = TokenRandomizerSettings.#findInvalidSkillEntry(draft);
+    if (invalid) {
+      ui.notifications?.warn(game.i18n.format("TR.Notif.SkillEntryNeedsSubSkills", { skill: skillLabel(invalid.key) }));
+      return;
+    }
+
+    // A zero budget would only clear ranks, which no one reaches for this button to do.
+    const budget = computeSkillBudget(actor);
+    if (budget.total === 0) {
+      ui.notifications?.warn(game.i18n.format("TR.Notif.SkillApplyNoBudget", { name: actor.name }));
+      return;
+    }
+    const spent = computeSpentSkillRanks(actor, budget);
+    const unspent = Math.max(0, budget.total - spent.total);
+
+    const safeName = foundry.utils.escapeHTML?.(actor.name) ?? actor.name;
+    const wipeDefault = draft.wipeExisting === true;
+    const mode = await foundry.applications.api.DialogV2.wait({
+      window: { title: game.i18n.localize("TR.Dialog.ApplySkills.Title") },
+      content: game.i18n.format("TR.Dialog.ApplySkills.Content", {
+        name: safeName, total: budget.total, spent: spent.total, unspent
+      }),
+      buttons: [
+        { action: "fill", label: game.i18n.localize("TR.Dialog.ApplySkills.Fill"), icon: "fas fa-fill-drip", default: !wipeDefault },
+        { action: "wipe", label: game.i18n.localize("TR.Dialog.ApplySkills.Wipe"), icon: "fas fa-eraser", default: wipeDefault },
+        { action: "cancel", label: game.i18n.localize("TR.Action.Cancel"), icon: "fas fa-times" }
+      ],
+      rejectClose: false
+    });
+    if (mode !== "fill" && mode !== "wipe") return;
+
+    const wipe = mode === "wipe";
+    if (!wipe && unspent === 0) {
+      ui.notifications?.info(game.i18n.format("TR.Notif.SkillApplyNothingUnspent", { name: actor.name }));
+      return;
+    }
+
+    const result = await applySkillRanks(actor, normalizeSkillSettings(foundry.utils.deepClone(draft)), { wipe });
+    if (result.status === "no-slots") {
+      ui.notifications?.warn(game.i18n.localize("TR.Notif.SkillApplyNoSlots"));
+      return;
+    }
+    const key = result.spent < result.dealt.total ? "TR.Notif.SkillApplyPartial" : "TR.Notif.SkillApplied";
+    ui.notifications?.info(game.i18n.format(key, { name: actor.name, spent: result.spent, total: result.dealt.total }));
+  }
+
+  /**
    * The first arbitrary entry with nothing that can resolve to a subskill, or null
    * (DESIGN.md §4.8). A group reference counts as defined even if the group itself was
    * later deleted — that is reported in the row, not as a save-blocking error.
@@ -822,6 +882,10 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
 
   static #onCancel(event, target) {
     this.close();
+  }
+
+  static #onOpenGuises() {
+    GuiseEditor.open(this.actor);
   }
 }
 
