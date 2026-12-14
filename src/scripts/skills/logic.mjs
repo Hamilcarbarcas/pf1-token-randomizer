@@ -408,7 +408,7 @@ function resolveSubSkillCandidates(actor, entry) {
       // Subskills only ever arrive through an explicit entry, so they focus with the list.
       source: "list",
       background: isBackgroundSkill(key),
-      current: existing[id]?.rank || 0,
+      current: existing[id]?.rankEntered ?? existing[id]?.rank ?? 0,
       create
     });
   }
@@ -444,7 +444,7 @@ function buildSkillSlots(actor, settings) {
     weight: 1,
     source,
     background: isBackgroundSkill(key),
-    current: skills[key]?.rank || 0,
+    current: skills[key]?.rankEntered ?? skills[key]?.rank ?? 0,
     create: null
   });
 
@@ -505,7 +505,7 @@ function buildSkillSlots(actor, settings) {
         weight: 1,
         source,
         background: isBackgroundSkill(key),
-        current: sub?.rank || 0,
+        current: sub?.rankEntered ?? sub?.rank ?? 0,
         create: null
       }));
       addSlot({ id: `${source}:${key}`, source, weight: 1, memberMode: "uniform", locks: true, members });
