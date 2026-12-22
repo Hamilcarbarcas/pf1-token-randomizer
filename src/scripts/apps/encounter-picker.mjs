@@ -73,12 +73,15 @@ class EncounterPicker extends HandlebarsApplicationMixin(ApplicationV2) {
       content: `<p>${game.i18n.format("TR.Encounter.DeleteConfirm", { name: target.dataset.name })}</p>`
     });
     if (!ok) return;
-    await deleteEncounter(id);
-    // Close the window for the encounter that just went away, or it would keep
-    // debouncing saves against a record no longer in the list.
-    for (const app of Object.values(ui.windows ?? {})) {
-      if (app instanceof EncounterTreasureApp && app.encounterId === id) await app.close();
+    // Close the window for this encounter first, or it would save the record again on
+    // close. Its draft is dropped so the close writes nothing. ApplicationV2 windows are
+    // in foundry.applications.instances, not ui.windows.
+    for (const app of [...foundry.applications.instances.values()]) {
+      if (!(app instanceof EncounterTreasureApp) || app.encounterId !== id) continue;
+      app.record = null;
+      await app.close();
     }
+    await deleteEncounter(id);
     await this.render();
   }
 }
