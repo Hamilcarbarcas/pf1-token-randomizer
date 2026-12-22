@@ -91,7 +91,7 @@ async function rollFormulaScore(formula, actor) {
   try {
     const rollData = actor?.getRollData?.() ?? {};
     const roll = new pf1.dice.RollPF(String(formula), rollData);
-    await roll.evaluate({ async: true });
+    await roll.evaluate();
     return Math.round(roll.total ?? 10);
   } catch (err) {
     console.error(`${LOG} Stat score formula error:`, err);

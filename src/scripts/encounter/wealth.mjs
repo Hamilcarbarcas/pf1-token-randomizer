@@ -4,8 +4,8 @@
  * by whatever the participants already hold. All arithmetic is done in the lowest
  * denomination and converted once at the end, so no rounding accumulates.
  *
- * Values come from core PF1 — item.getValue / actor.getTotalCurrency — which already
- * handle stacks, charges, and the broken/timeworn multipliers.
+ * Values come from PF1 – item.system.getValue / getCurrency – which already handle
+ * stacks, charges, masterwork, enhancement, and the broken/timeworn multipliers.
  */
 
 import { LOG } from "../core/const.mjs";
@@ -42,7 +42,7 @@ function toGp(cp) {
  */
 function bucketFor(item, contained) {
   if (item.type === "consumable") return "consumables";
-  if (item.type === "loot" && item.subType === "ammo") return "ammo";
+  if (item.type === "ammo") return "ammo";
   if (!contained && item.system?.equipped === true) return "equippedGear";
   return "carriedGear";
 }
@@ -50,10 +50,9 @@ function bucketFor(item, contained) {
 /**
  * Total value of everything an actor holds, split into buckets.
  *
- * PRECONDITION: called as a GM. `getValue` returns the *unidentified* price when
- * `showUnidentifiedData` is true, and that getter is
- * `!game.user.isGM && system.identified === false` — so the identified price this
- * accounting wants is guaranteed only while the caller is a GM. The encounter window
+ * PRECONDITION: called as a GM. `getValue` returns the *unidentified* price unless
+ * `showIdentified`, which is `identified === true || game.user.isGM` – so the
+ * identified price this accounting wants is guaranteed only while the caller is a GM. The encounter window
  * is GM-only (§11); anything else calling this would silently undercount disguised loot.
  *
  * @param {Actor} actor
@@ -86,38 +85,30 @@ function encounterCarriedValue(actor, { equipped = true, coins = true, consumabl
 
   const value = (item) => {
     try {
-      // recursive:false — contents are walked here instead, so the toggles reach inside
-      // containers. sellValue:1 is full value, not getValue's 50% default.
-      return item.getValue({ sellValue: 1, recursive: false, inLowestDenomination: true }) || 0;
+      // recursive:false: a container's contents are actor items of their own, valued
+      // below. Full value is getValue's default.
+      return item.system.getValue({ recursive: false, inLowestDenomination: true }) || 0;
     } catch (err) {
       console.error(`${LOG} Could not value item "${item?.name}":`, err);
       return 0;
     }
   };
 
-  const visit = (item, contained) => {
-    if (!item?.isPhysical) return;
-    items++;
-    partsCp[bucketFor(item, contained)] += value(item);
-    if (item.type !== "container") return;
-    try {
-      partsCp.coins += item.getTotalCurrency?.({ inLowestDenomination: true }) ?? 0;
-      for (const sub of item.items ?? []) visit(sub, true);
-    } catch (err) {
-      console.error(`${LOG} Could not walk container "${item?.name}":`, err);
-    }
-  };
-
-  // Container contents are child items, not actor-level ones, so the !inContainer
-  // filter is defensive rather than load-bearing — but without it a future change to
-  // that shape would double-count every packed item.
+  // PF1 v12 keeps packed items on the actor too, so one pass sees everything once.
   for (const item of actor.items ?? []) {
-    if (!item.isPhysical || item.inContainer) continue;
-    visit(item, false);
+    if (!item.isPhysical) continue;
+    items++;
+    partsCp[bucketFor(item, item.inContainer)] += value(item);
+    if (item.type !== "container") continue;
+    try {
+      partsCp.coins += item.system.getCurrency({ inLowestDenomination: true }) ?? 0;
+    } catch (err) {
+      console.error(`${LOG} Could not read coins in container "${item?.name}":`, err);
+    }
   }
 
   try {
-    partsCp.coins += actor.getTotalCurrency?.({ inLowestDenomination: true }) ?? 0;
+    partsCp.coins += actor.system.getCurrency?.({ pool: "all", inLowestDenomination: true }) ?? 0;
   } catch (err) {
     console.error(`${LOG} Could not read currency for "${actor?.name}":`, err);
   }

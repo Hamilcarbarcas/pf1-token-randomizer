@@ -108,8 +108,34 @@ function coinSinkCategory(categories) {
 
 // Only what selection needs. Loading whole documents for a 1000-item pack to read a
 // price is the thing this exists to avoid; the few items actually drawn are loaded by
-// uuid at creation time.
-const INDEX_FIELDS = ["type", "system.price", "system.quantity", "system.subType", "folder"];
+// uuid at creation time. PF1 v12 keeps the full price of a pack item (masterwork,
+// enhancement, material and charges included) in `flags.pf1.cache.price` whenever it
+// differs from the base price.
+const INDEX_FIELDS = [
+  "type", "system.price.base", "system.price.unit", "system.quantity", "system.subType",
+  "flags.pf1.cache.price", "folder"
+];
+
+/**
+ * One item's price in gp, from a compendium index entry. The cache is in copper for the
+ * whole stack; the base price is for one item, in its own unit (gp when unset).
+ */
+function indexEntryValue(entry) {
+  const rate = globalThis.pf1?.config?.currency?.standardRate || 100;
+  const cached = Number(entry?.flags?.pf1?.cache?.price);
+  if (Number.isFinite(cached)) {
+    const quantity = Math.max(1, Number(entry.system?.quantity) || 1);
+    return cached / rate / quantity;
+  }
+  const price = entry?.system?.price;
+  const base = Number(price?.base);
+  if (!Number.isFinite(base)) return NaN;
+  const unit = price.unit || "gp";
+  // pf1.config.currency.rate is copper per coin; copper itself has no entry.
+  const rates = globalThis.pf1?.config?.currency?.rate ?? { pp: 1000, gp: 100, sp: 10 };
+  const perCoin = unit === "cp" ? 1 : rates[unit];
+  return perCoin ? (base * perCoin) / rate : NaN;
+}
 
 const _indexCache = new Map();   // packId -> Promise<index collection>
 
@@ -187,7 +213,7 @@ function candidatesFromIndex(entries, source, folderIds = null) {
   const out = [];
   for (const e of entries ?? []) {
     if (folderIds && !folderIds.has(e.folder?.id ?? e.folder ?? null)) continue;
-    const value = Number(e.system?.price);
+    const value = indexEntryValue(e);
     // Priceless and zero-value entries can never be spent against a budget, and a
     // zero-value candidate would let the mop-up pass loop forever.
     if (!Number.isFinite(value) || value <= 0) continue;
@@ -274,6 +300,7 @@ async function resolveCategoryPools(categories, sources) {
 }
 
 export {
+  indexEntryValue,
   displayText,
   DEFAULT_TREASURE_CATEGORIES,
   DEFAULT_TREASURE_SOURCES,

@@ -26,7 +26,7 @@ async function resolveGoldValue(formula, actor) {
     rollData.crMed = rollData.crMedium = treasureForCR(rollData.cr, "medium");
     rollData.crHigh = rollData.crFast = treasureForCR(rollData.cr, "fast");
     const roll = new pf1.dice.RollPF(String(formula), rollData);
-    await roll.evaluate({ async: true });
+    await roll.evaluate();
     return Math.max(0, roll.total ?? 0);
   } catch (err) {
     console.error(`${LOG} Treasure gold formula error:`, err);

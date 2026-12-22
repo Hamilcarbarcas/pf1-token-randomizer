@@ -49,6 +49,8 @@ function equipPlanFor(actor, created, lines, equipDefault = true) {
   const newIds = new Set(created.map(i => i.id));
   for (const item of actor.items ?? []) {
     if (newIds.has(item.id)) continue;          // counted as we place them, below
+    // Packed items are actor items too; one left flagged in a bag is not worn.
+    if (item.inContainer) continue;
     if (!item.system?.equipped) continue;
     const slot = slotOf(item);
     if (!slot) continue;

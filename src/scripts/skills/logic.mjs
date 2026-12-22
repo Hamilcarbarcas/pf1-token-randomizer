@@ -28,26 +28,29 @@ const SKILL_DEFAULTS = {
   profile: null
 };
 
-// Skills that cannot hold ranks on their parent row: the system always gives them a
-// subSkills object, the sheet omits their rank input, and the rank accounting reads
-// only their subskills. They never enter the pool implicitly — only as an explicit
-// entry naming its subskills (DESIGN.md §4.8).
-const FALLBACK_ARBITRARY_SKILLS = ["art", "crf", "lor", "prf", "pro"];
+// PF1 v12 skills are `skill` items, keyed by full identifier: `perception`, and for a
+// subskill `<grouping>.<identifier>` (`knowledge.arcana`, `craft.alchemy`). A parent with
+// `subskills` holds no ranks itself; its subskills do.
+//
+// Knowledge is such a parent, but its members are a fixed list shipped in PF1's packs,
+// so it is not treated as one here: the parent is hidden and the Knowledge aliases
+// stand for its members (plan TR-2). The other parents (Craft, Perform, Profession,
+// Artistry, Lore) are "arbitrary": their subskills are named per actor, so they enter
+// the pool only as an explicit entry naming them (DESIGN.md §4.8).
+const KNOWLEDGE = "knowledge";
+
+// Used only before PF1's skill cache exists.
+const FALLBACK_ARBITRARY_SKILLS = ["artistry", "craft", "lore", "perform", "profession"];
 
 // ─── Skill aliases ───────────────────────────────────────────────────────────────
 // A pseudo-key standing for a set of real skills, so "Knowledge (any)" is one row in
 // the list (and one chip in the exclusions) instead of ten. The `*` prefix cannot
-// collide with a real key: the system's are three lowercase letters.
-//
-// PF1 exposes no grouping for the Knowledge skills — they are only recognisable by
-// sharing a compendium journal page — so the members are listed explicitly here.
-const KNOWLEDGE_SKILLS = ["kar", "kdu", "ken", "kge", "khi", "klo", "kna", "kno", "kpl", "kre"];
-
+// collide with a real key: PF1's identifiers are slugs.
 const SKILL_ALIASES = {
-  "*knowledge": { label: "TR.Skill.KnowledgeAny", keys: KNOWLEDGE_SKILLS },
+  "*knowledge": { label: "TR.Skill.KnowledgeAny", grouping: KNOWLEDGE },
   // Same family, narrowed to whatever this actor treats as a class skill. Resolves to
   // nothing in the defaults dialog, where there is no actor to ask.
-  "*knowledgeClass": { label: "TR.Skill.KnowledgeClass", keys: KNOWLEDGE_SKILLS, classOnly: true }
+  "*knowledgeClass": { label: "TR.Skill.KnowledgeClass", grouping: KNOWLEDGE, classOnly: true }
 };
 
 function isSkillAlias(key) {
@@ -55,15 +58,48 @@ function isSkillAlias(key) {
 }
 
 /**
- * The real skill keys an alias covers: those the system defines, and — for a `classOnly`
- * alias — those this actor marks as class skills.
+ * PF1's skill list, read live: `{ <full id>: { label, fullName, grouping, subskills, uuid, extra } }`.
+ * Null for a moment after the world's skill setting changes, while PF1 rebuilds it.
  */
+function packSkills() {
+  return globalThis.pf1?.utils?.packs?.skills ?? {};
+}
+
+/**
+ * The skills our pickers offer: PF1's list without the packs this world does not use
+ * (PF1 always adds the core, background and consolidated packs; plan TR-3), and without
+ * the Knowledge parent (TR-2).
+ */
+function getSkillRegistry() {
+  const out = {};
+  for (const [id, info] of Object.entries(packSkills())) {
+    if (info?.extra || id === KNOWLEDGE) continue;
+    out[id] = info;
+  }
+  return out;
+}
+
+/** Whether a skill takes ranks only through subskills named per actor. */
+function isArbitrarySkill(key) {
+  if (!key || key === KNOWLEDGE) return false;
+  const info = packSkills()[key];
+  return info ? info.subskills === true : FALLBACK_ARBITRARY_SKILLS.includes(key);
+}
+
+/** The arbitrary parents the world uses, for the subskill-group editor. */
+function arbitrarySkillKeys() {
+  const keys = Object.keys(getSkillRegistry()).filter(isArbitrarySkill);
+  return keys.length ? keys : [...FALLBACK_ARBITRARY_SKILLS];
+}
+
+/** The real skill ids an alias covers: Knowledge members PF1 lists, class skills only if asked. */
 function aliasSkillKeys(key, actor = null) {
   const alias = SKILL_ALIASES[key];
   if (!alias) return [];
-  const registry = getSkillRegistry();
-  const skills = actor?.system?.skills ?? {};
-  return alias.keys.filter(k => registry[k] && (!alias.classOnly || skills[k]?.cs));
+  return Object.entries(getSkillRegistry())
+    .filter(([, info]) => info?.grouping === alias.grouping)
+    .map(([id]) => id)
+    .filter(id => !alias.classOnly || isClassSkill(actor, id));
 }
 
 /**
@@ -80,19 +116,29 @@ function expandExcludedSkills(excluded, actor = null) {
   return out;
 }
 
-/** The system's skill registry (key → i18n label), read live so added skills are seen. */
-function getSkillRegistry() {
-  return pf1?.config?.skills ?? {};
+/** Whether an actor treats a skill as a class skill (PF1 counts a parent's class status for its subskills). */
+function isClassSkill(actor, id) {
+  return actor?.skills?.get(id)?.system?.isClassSkill === true;
 }
 
-function isArbitrarySkill(key) {
-  return (pf1?.config?.arbitrarySkills ?? FALLBACK_ARBITRARY_SKILLS).includes(key);
+/** The ranks typed on a skill item. Its prepared `rank` may include free ranks other modules grant. */
+function enteredRank(skill) {
+  return Number(skill?._source?.system?.rank) || 0;
 }
 
 /** Localized label for a skill key or alias, falling back to the raw key. */
 function skillLabel(key) {
-  const label = SKILL_ALIASES[key]?.label ?? getSkillRegistry()[key];
-  return label ? game.i18n.localize(label) : key;
+  const alias = SKILL_ALIASES[key];
+  if (alias) return game.i18n.localize(alias.label);
+  const info = packSkills()[key];
+  if (!info) return key;
+  // A parent's fullName reads "Craft (all)"; our rows for it stand for one subskill.
+  return info.subskills ? info.label : (info.fullName ?? info.label);
+}
+
+/** "Craft (Alchemy)", in PF1's own format. */
+function subSkillLabel(parentKey, name) {
+  return game.i18n.format("PF1.Skill.SubskillLabel", { grouping: skillLabel(parentKey), skill: name });
 }
 
 /** List-entry weights floor at 1: a hand-added skill is never a fallback (DESIGN.md §4.2). */
@@ -112,45 +158,51 @@ function clampGroupWeight(value) {
   return Math.max(0, Math.min(10, n));
 }
 
-function useBackgroundSkills() {
+/** PF1's skill options for this world: `{ packs, background, consolidated }`. */
+function pf1SkillSettings() {
   try {
-    return !!game.settings.get("pf1", "allowBackgroundSkills");
+    return game.settings.get("pf1", "skills") ?? {};
   } catch {
-    return false; // system setting missing (very old PF1) — treat the rule as off
+    return {};
   }
 }
 
-function isBackgroundSkill(key) {
-  return (pf1?.config?.backgroundSkills ?? []).includes(key);
+function useBackgroundSkills() {
+  return pf1SkillSettings().background === true;
 }
 
 /**
  * The actor's legal skill-rank budget, re-deriving the system's own accounting
- * (actor-sheet.mjs `_prepareSkills`). Racial HD are class items too, so bestiary NPCs
- * get a budget; only an actor with no class items at all comes back at 0.
+ * (base-character-sheet.mjs `_prepareSkills`). Racial HD are class items too, so bestiary
+ * NPCs get a budget; only an actor with no class items at all comes back at 0.
  * Mindless actors (nil Int) get favored-class picks and nothing else, matching core.
+ * PF1's consolidated-skills option halves ranks per level and Intelligence (TR-4).
  *
  * Returns the two pools separately. Background points are only ever spendable on
  * background skills; adventure points go anywhere. See DESIGN.md §2.6.1.
  */
 function computeSkillBudget(actor) {
-  const abilities = actor?.system?.abilities;
-  const isMindless = abilities?.int?.value === null;
-  const intMod = isMindless ? 0 : (abilities?.int?.mod ?? 0);
-  const withBackground = useBackgroundSkills();
+  const isMindless = actor?.system?.mindless === true;
+  const intMod = isMindless ? 0 : (actor?.system?.abilities?.int?.mod ?? 0);
+  const { background: withBackground = false, consolidated = false } = pf1SkillSettings();
 
   let adventure = 0;
   let background = 0;
   for (const cls of actor?.itemTypes?.class ?? []) {
     if (cls.subType === "mythic") continue;
-    if (pf1.config.favoredClassTypes.includes(cls.subType)) adventure += cls.system.fc?.skill?.value || 0;
+    if (pf1.config.favoredClassTypes.has(cls.subType)) adventure += cls.system.fc?.skill?.value || 0;
     if (isMindless) continue;
-    const hd = cls.hitDice;
+    const hd = cls.system.hitDice;
     if (!hd) continue;
+    const perLevel = cls.system.skillsPerLevel || 0;
     // Int from HD applies even when the class grants zero skills per level.
-    adventure += Math.max(1, (cls.system.skillsPerLevel || 0) + intMod) * hd;
-    if (withBackground && pf1.config.backgroundSkillClasses.includes(cls.subType)) {
-      background += hd * pf1.config.backgroundSkillsPerLevel;
+    adventure += consolidated
+      ? Math.max(1, Math.floor(perLevel / 2) + Math.floor(intMod / 2)) * hd
+      : Math.max(1, perLevel + intMod) * hd;
+    if (withBackground && pf1.config.backgroundSkillClasses.has(cls.subType)) {
+      let bg = hd * pf1.config.backgroundSkillsPerLevel;
+      if (consolidated) bg = Math.floor(bg / 2);
+      if (bg > 0) background += bg;
     }
   }
   // Where a Change-driven bonus (a `bonusSkillRanks` target) lands. PF1 has no
@@ -181,21 +233,17 @@ function computeSkillBudget(actor) {
 }
 
 /**
- * Ranks the actor has already spent, split by pool the way the sheet counts them
- * (actor-sheet.mjs `_prepareSkills`): every skill counts, excluded and custom ones
- * included, and a skill with subskills counts only its subskills. Background ranks
- * beyond the background budget spill into the adventure pool.
+ * Ranks the actor has already spent, split by pool the way the sheet counts them: every
+ * skill item counts, excluded and custom ones included. Background ranks beyond the
+ * background budget spill into the adventure pool.
  */
 function computeSpentSkillRanks(actor, budget) {
   const withBackground = useBackgroundSkills();
   let adventure = 0;
   let background = 0;
-  for (const skill of Object.values(actor?.system?.skills ?? {})) {
-    const isBg = withBackground && skill?.background === true;
-    const ranks = skill?.subSkills != null
-      ? Object.values(skill.subSkills).reduce((sum, sub) => sum + (sub?.rank || 0), 0)
-      : (skill?.rank || 0);
-    if (isBg) background += ranks;
+  for (const skill of actor?.itemTypes?.skill ?? []) {
+    const ranks = enteredRank(skill);
+    if (withBackground && skill.system.isBackground) background += ranks;
     else adventure += ranks;
   }
   const overflow = Math.max(0, background - budget.background);
@@ -243,16 +291,16 @@ function getSubSkillGroup(id) {
 // Seed speciality lists, offered as autocomplete out of the box (DESIGN.md §4.10).
 // Lore is deliberately empty: its specialities are campaign-specific.
 const DEFAULT_KNOWN_SUBSKILLS = {
-  art: "choreography; criticism; literature; musical composition; philosophy; playwriting",
-  crf: "alchemy; armorsmithing; basketweaving; bookbinding; bowmaking; blacksmithing; calligraphy; "
+  artistry: "choreography; criticism; literature; musical composition; philosophy; playwriting",
+  craft: "alchemy; armorsmithing; basketweaving; bookbinding; bowmaking; blacksmithing; calligraphy; "
      + "carpentry; cobbling; gemcutting; jewelry; leatherworking; locksmithing; painting; pottery; "
      + "sculpting; shipmaking; stonemasonry; taxidermy; trapmaking; weaponsmithing; weaving",
-  prf: "acting; comedy; dancing; keyboard instruments; oratory; percussion instruments; "
+  perform: "acting; comedy; dancing; keyboard instruments; oratory; percussion instruments; "
      + "string instruments; weapon drill; wind instruments; singing",
-  pro: "apothecary; boater; bookkeeper; brewer; cook; driver; farmer; fisher; guide; herbalist; "
+  profession: "apothecary; boater; bookkeeper; brewer; cook; driver; farmer; fisher; guide; herbalist; "
      + "herder; hunter; innkeeper; lumberjack; miller; miner; porter; rancher; sailor; scribe; "
      + "siege engineer; stablehand; tanner; teamster; woodcutter",
-  lor: ""
+  lore: ""
 };
 
 // Bumped when DEFAULT_KNOWN_SUBSKILLS gains entries a live world should pick up. The
@@ -329,33 +377,63 @@ function groupMembers(group) {
   return out;
 }
 
+/** The parent skill item for an arbitrary key, or null. */
+function parentSkillItem(actor, key) {
+  const skill = actor?.skills?.get(key);
+  return skill && !skill.system.grouping ? skill : null;
+}
+
+/** The actor's subskill items under one parent. */
+function subSkillItems(actor, key) {
+  return (actor?.itemTypes?.skill ?? []).filter(s => s.system.grouping === key);
+}
+
+/** A slot member for a skill item the actor has. */
+function itemMember(skill, source, label, weight = 1) {
+  return {
+    id: skill.system.fullIdentifier,
+    itemId: skill.id,
+    label,
+    weight,
+    source,
+    background: useBackgroundSkills() && skill.system.isBackground,
+    current: enteredRank(skill),
+    create: null
+  };
+}
+
 /**
  * Resolve one arbitrary entry's named subskills against an actor into pool candidates.
- * Subskill ids differ per actor (positional `crf1` from the system, or named keys), so an
- * existing subskill is matched by NAME; when there is no match, the name's slug is claimed
- * (DESIGN §2.3.1) and `create` carries the payload to write, copying the parent's
- * ability/rt/cs/acp as the system's own "add subskill" control does.
+ * An existing subskill is matched by its item NAME; when there is none, a new one is
+ * planned: PF1's pack copy if one of the world's packs has that subskill, otherwise a
+ * custom skill item built from the parent, as PF1's own "add subskill" control does
+ * (DESIGN §2.3.1). `create` carries what to write; nothing is created until it draws ranks.
  */
 function resolveSubSkillCandidates(actor, entry) {
   const key = entry.key;
-  const parent = actor.system.skills?.[key];
+  const parent = parentSkillItem(actor, key);
   if (!parent) return [];
 
-  const existing = parent.subSkills ?? {};
-  const idByName = new Map();
-  for (const [id, sub] of Object.entries(existing)) {
-    const name = String(sub?.name ?? "").trim().toLowerCase();
-    if (name && !idByName.has(name)) idByName.set(name, id);
+  const existing = subSkillItems(actor, key);
+  const byName = new Map();
+  for (const skill of existing) {
+    const name = String(skill.name ?? "").trim().toLowerCase();
+    if (name && !byName.has(name)) byName.set(name, skill);
   }
 
-  const claimed = new Set(Object.keys(existing));
-  // Subskill ids this entry has already taken, so a group prefers an unclaimed member
-  // rather than colliding with a sibling row (whose weight would then be lost to the
-  // pool's de-dup).
+  const claimed = new Set(existing.map(s => s.system.identifier));
+  // Members this entry has already taken, so a group prefers an unclaimed member rather
+  // than colliding with a sibling row (whose weight would then be lost to the pool's
+  // de-dup).
   const takenByEntry = new Set();
+  // New subskills planned by earlier rows of this entry, by lowercased name.
+  const planned = new Map();
 
-  /** The id an existing subskill of this name would resolve to, or null. */
-  const idFor = (name) => idByName.get(name.trim().toLowerCase()) ?? null;
+  const memberIdFor = (name) => {
+    const lower = name.trim().toLowerCase();
+    const skill = byName.get(lower);
+    return skill ? skill.system.fullIdentifier : (planned.get(lower)?.id ?? null);
+  };
 
   const out = [];
   for (const sub of entry.subSkills ?? []) {
@@ -364,8 +442,8 @@ function resolveSubSkillCandidates(actor, entry) {
       const members = groupMembers(getSubSkillGroup(sub.group));
       if (!members.length) continue; // deleted group, or one with no usable members
       const free = members.filter(m => {
-        const existingId = idFor(m);
-        return !existingId || !takenByEntry.has(existingId);
+        const id = memberIdFor(m);
+        return !id || !takenByEntry.has(id);
       });
       const from = free.length ? free : members;
       name = from[Math.floor(Math.random() * from.length)];
@@ -373,13 +451,23 @@ function resolveSubSkillCandidates(actor, entry) {
       name = String(sub?.name ?? "").trim();
     }
     if (!name) continue;
+    const lower = name.toLowerCase();
+    const weight = clampSkillWeight(sub.weight);
+    // Subskills only ever arrive through an explicit entry, so they focus with the list.
+    const skill = byName.get(lower);
+    if (skill) {
+      const member = itemMember(skill, "list", skill.system.fullName, weight);
+      takenByEntry.add(member.id);
+      out.push(member);
+      continue;
+    }
 
-    let id = idByName.get(name.toLowerCase());
-    let create = null;
-    if (!id) {
-      // The name's slug, as astora-mod's named subskills key them; positional only for a
-      // name that slugs to nothing.
-      const slug = pf1.utils.createTag(name);
+    let member = planned.get(lower);
+    if (!member) {
+      // The identifier rules PF1's SlugField applies; positional only for a name that
+      // slugs to nothing.
+      const slug = pf1.utils.createTag(name, { camelCase: true, allowUpperCase: true });
+      let id;
       let n = 1;
       if (slug) {
         id = slug;
@@ -388,29 +476,42 @@ function resolveSubSkillCandidates(actor, entry) {
         while (claimed.has(`${key}${n}`)) n++;
         id = `${key}${n}`;
       }
-      idByName.set(name.toLowerCase(), id);
-      create = {
-        name,
-        ability: parent.ability,
-        rank: 0,
-        rt: parent.rt ?? false,
-        cs: parent.cs ?? false,
-        acp: parent.acp ?? false
+      claimed.add(id);
+      const fullId = `${key}.${id}`;
+      const p = parent.system;
+      member = {
+        id: fullId,
+        itemId: null,
+        label: subSkillLabel(key, name),
+        weight,
+        source: "list",
+        background: useBackgroundSkills() && p.isBackground,
+        current: 0,
+        create: {
+          uuid: packSkills()[fullId]?.uuid ?? null,
+          data: {
+            type: "skill",
+            name,
+            img: parent.img,
+            system: {
+              identifier: id,
+              grouping: key,
+              custom: true,
+              ability: p.ability,
+              acp: p.acp,
+              rt: p.rt,
+              sets: [...(p.sets ?? [])],
+              reference: p.reference
+            }
+          }
+        }
       };
+      planned.set(lower, member);
+    } else {
+      member = { ...member, weight };
     }
-    claimed.add(id);
-    takenByEntry.add(id);
-    out.push({
-      id: `${key}.${id}`,
-      path: `system.skills.${key}.subSkills.${id}`,
-      label: `${skillLabel(key)} (${name})`,
-      weight: clampSkillWeight(sub.weight),
-      // Subskills only ever arrive through an explicit entry, so they focus with the list.
-      source: "list",
-      background: isBackgroundSkill(key),
-      current: existing[id]?.rankEntered ?? existing[id]?.rank ?? 0,
-      create
-    });
+    takenByEntry.add(member.id);
+    out.push(member);
   }
   return out;
 }
@@ -431,22 +532,23 @@ function resolveSubSkillCandidates(actor, entry) {
  * beats the alias, and both beat the class/non-class sweep.
  */
 function buildSkillSlots(actor, settings) {
-  const skills = actor.system.skills ?? {};
+  const skills = actor.skills;
+  if (!skills) return [];
+  const registry = getSkillRegistry();
   const excluded = expandExcludedSkills(settings.excluded, actor);
   const slots = [];
   const claimed = new Set();   // member ids already spoken for
-  const listedKeys = new Set(); // parent keys handled by an explicit entry
+  const listedKeys = new Set(); // keys handled by an explicit entry
 
-  const plainMember = (key, source) => ({
-    id: key,
-    path: `system.skills.${key}`,
-    label: skillLabel(key),
-    weight: 1,
-    source,
-    background: isBackgroundSkill(key),
-    current: skills[key]?.rankEntered ?? skills[key]?.rank ?? 0,
-    create: null
-  });
+  const plainMember = (key, source) => itemMember(skills.get(key), source, skillLabel(key));
+
+  // A skill the sweep and the aliases may rank on its own: one of the world's skills,
+  // not an arbitrary parent and not one of its subskills (those come through the parent).
+  const isPlain = (key) => {
+    const skill = skills.get(key);
+    if (!skill || !registry[key] || isArbitrarySkill(key)) return false;
+    return !isArbitrarySkill(skill.system.grouping);
+  };
 
   const addSlot = (slot) => {
     slot.members = slot.members.filter(m => !claimed.has(m.id));
@@ -460,7 +562,7 @@ function buildSkillSlots(actor, settings) {
   // its own weight regardless of where Knowledge (any) sits in the list.
   for (const entry of entries) {
     const key = entry?.key;
-    if (!key || isSkillAlias(key) || excluded.has(key) || !skills[key]) continue;
+    if (!key || isSkillAlias(key) || excluded.has(key) || !skills.has(key)) continue;
     listedKeys.add(key);
     const weight = clampSkillWeight(entry.weight);
     if (isArbitrarySkill(key)) {
@@ -470,7 +572,7 @@ function buildSkillSlots(actor, settings) {
         memberMode: "weighted", locks: true,
         members: resolveSubSkillCandidates(actor, entry)
       });
-    } else {
+    } else if (isPlain(key)) {
       addSlot({
         id: `list:${key}`, source: "list", weight,
         memberMode: "uniform", locks: false,
@@ -482,7 +584,7 @@ function buildSkillSlots(actor, settings) {
     const key = entry?.key;
     if (!isSkillAlias(key)) continue;
     const members = aliasSkillKeys(key, actor)
-      .filter(k => !excluded.has(k) && skills[k])
+      .filter(k => !excluded.has(k) && isPlain(k))
       .map(k => plainMember(k, "list"));
     // Deliberately does NOT lock: each draw may land on a different Knowledge.
     addSlot({
@@ -491,25 +593,17 @@ function buildSkillSlots(actor, settings) {
     });
   }
 
-  for (const [key, skill] of Object.entries(skills)) {
+  for (const skill of actor.itemTypes.skill) {
+    const key = skill.system.fullIdentifier;
     if (excluded.has(key) || listedKeys.has(key)) continue;
-    if (!getSkillRegistry()[key]) continue; // skip per-actor custom skills
-    const source = skill?.cs ? "class" : "nonClass";
-    if (isArbitrarySkill(key)) {
+    const source = skill.system.isClassSkill ? "class" : "nonClass";
+    if (isArbitrarySkill(key) && registry[key] && !skill.system.grouping) {
       // Parent rows hold no ranks, so these are only playable through specialities the
       // actor already has. We never invent one here — that is what a list entry is for.
-      const members = Object.entries(skill?.subSkills ?? {}).map(([subId, sub]) => ({
-        id: `${key}.${subId}`,
-        path: `system.skills.${key}.subSkills.${subId}`,
-        label: `${skillLabel(key)} (${sub?.name ?? subId})`,
-        weight: 1,
-        source,
-        background: isBackgroundSkill(key),
-        current: sub?.rankEntered ?? sub?.rank ?? 0,
-        create: null
-      }));
+      const members = subSkillItems(actor, key)
+        .map(sub => itemMember(sub, source, sub.system.fullName));
       addSlot({ id: `${source}:${key}`, source, weight: 1, memberMode: "uniform", locks: true, members });
-    } else {
+    } else if (isPlain(key)) {
       addSlot({
         id: `${source}:${key}`, source, weight: 1,
         memberMode: "uniform", locks: false,
@@ -646,12 +740,14 @@ export {
   SKILL_ALIASES,
   SKILL_DEFAULTS,
   aliasSkillKeys,
+  arbitrarySkillKeys,
   buildSkillSlots,
   clampGroupWeight,
   clampSkillWeight,
   computeSkillBudget,
   computeSpentSkillRanks,
   distributeSkillRanks,
+  enteredRank,
   expandExcludedSkills,
   getKnownSubSkills,
   getKnownSubSkillsFor,
@@ -660,7 +756,9 @@ export {
   getSubSkillGroupsFor,
   groupMembers,
   isArbitrarySkill,
+  isClassSkill,
   isSkillAlias,
+  packSkills,
   parseSubSkillList,
   remainingSkillBudget,
   seedKnownSubSkills,

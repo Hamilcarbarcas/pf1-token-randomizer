@@ -98,12 +98,10 @@ async function loadUserNames() {
 async function saveUserNames(names) {
   const blob = new Blob([JSON.stringify({ names }, null, 2)], { type: "application/json" });
   const file = new File([blob], `${MODULE_ID}-names.json`, { type: "application/json" });
-  const formData = new FormData();
-  formData.append("source", "data");
-  formData.append("target", `worlds/${game.world.id}`);
-  formData.append("upload", file);
-  const response = await fetch("/upload", { method: "POST", body: formData });
-  if (!response.ok) throw new Error(`upload failed (HTTP ${response.status})`);
+  // Core's uploader knows the server's route prefix; a fixed "/upload" does not.
+  const FP = foundry.applications.apps.FilePicker.implementation;
+  const response = await FP.upload("data", `worlds/${game.world.id}`, file, {}, { notify: false });
+  if (!response?.path) throw new Error("upload failed");
 }
 
 async function loadNameDatabase(force = false) {
@@ -308,12 +306,10 @@ async function loadUserAdjectives() {
 async function saveUserAdjectives(lists) {
   const blob = new Blob([JSON.stringify({ lists }, null, 2)], { type: "application/json" });
   const file = new File([blob], `${MODULE_ID}-adjectives.json`, { type: "application/json" });
-  const formData = new FormData();
-  formData.append("source", "data");
-  formData.append("target", `worlds/${game.world.id}`);
-  formData.append("upload", file);
-  const response = await fetch("/upload", { method: "POST", body: formData });
-  if (!response.ok) throw new Error(`upload failed (HTTP ${response.status})`);
+  // Core's uploader knows the server's route prefix; a fixed "/upload" does not.
+  const FP = foundry.applications.apps.FilePicker.implementation;
+  const response = await FP.upload("data", `worlds/${game.world.id}`, file, {}, { notify: false });
+  if (!response?.path) throw new Error("upload failed");
 }
 
 /**

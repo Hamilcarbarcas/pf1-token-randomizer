@@ -7,7 +7,7 @@ import { weightedPick } from "../core/util.mjs";
 import { assignScoresWithConstraints, generateScores, getAllStatMethods, shuffleArray } from "../core/stats.mjs";
 import { loadAdjectiveLists, loadNameDatabase } from "../names/data.mjs";
 import { computeDistributionProportions, distributionToCoins, resolveGoldValue } from "./treasure.mjs";
-import { buildSkillSlots, computeSkillBudget, computeSpentSkillRanks, distributeSkillRanks, expandExcludedSkills, getSkillRegistry, isArbitrarySkill, remainingSkillBudget, skillRankCap, slotMembers } from "../skills/logic.mjs";
+import { buildSkillSlots, computeSkillBudget, computeSpentSkillRanks, distributeSkillRanks, enteredRank, expandExcludedSkills, packSkills, remainingSkillBudget, skillRankCap, slotMembers } from "../skills/logic.mjs";
 import { getActorNameRandomizerSettings, getActorRandomizerSettings, getActorSkillRandomizerSettings, getActorTreasureRandomizerSettings } from "../core/settings.mjs";
 
 // ─── Token Creation Logic ──────────────────────────────────────────────────────
@@ -240,11 +240,10 @@ async function randomizeTokenTreasure(tokenDoc) {
  * actor's ranks and deals only its unspent points on top.
  */
 async function applySkillRanks(actor, settings, { wipe = false } = {}) {
-  const skills = actor?.system?.skills;
   const budget = computeSkillBudget(actor);
   const cap = skillRankCap(actor);
   const result = { status: "no-slots", budget, cap, dealt: null, alreadySpent: null, spent: 0, assigned: {} };
-  if (!skills) return result;
+  if (!actor?.skills) return result;
 
   const slots = buildSkillSlots(actor, settings);
 
@@ -253,26 +252,25 @@ async function applySkillRanks(actor, settings, { wipe = false } = {}) {
   // merely ticking "enable" on an unconfigured tab would zero out the statblock's skills.
   if (!slots.length) return result;
 
-  const updateData = {};
+  // item id -> the rank to write
+  const rankById = new Map();
 
   // Wipe first: without it a statblock's own ranks compound on top of the roll and blow
   // past the legal budget. Excluded skills are skipped entirely, so they keep whatever
   // the statblock came with – that is the one job exclusion has that a zero weight does
-  // not. Per-actor custom skills are left alone (they are outside this feature's scope).
+  // not. Per-actor custom skills are left alone (they are outside this feature's scope):
+  // a skill is in scope when it or its parent is one of PF1's. `custom` is no test,
+  // since PF1's migration sets it on ordinary named subskills too. Every speciality of
+  // a parent in play is cleared, whether it got there as a list entry or through the
+  // class/non-class sweep, so the result is this roll and nothing else.
   if (wipe) {
     const excluded = expandExcludedSkills(settings.excluded, actor);
-    for (const [key, skill] of Object.entries(skills)) {
-      if (excluded.has(key) || !getSkillRegistry()[key]) continue;
-      if (isArbitrarySkill(key)) {
-        // Clear every speciality of a parent that is in play at all – whether it got
-        // there as a list entry or through the class/non-class sweep – so the result is
-        // this roll and nothing else.
-        for (const subId of Object.keys(skill?.subSkills ?? {})) {
-          updateData[`system.skills.${key}.subSkills.${subId}.rank`] = 0;
-        }
-      } else {
-        updateData[`system.skills.${key}.rank`] = 0;
-      }
+    const known = packSkills();
+    for (const skill of actor.itemTypes.skill) {
+      const { fullIdentifier: id, grouping } = skill.system;
+      if (excluded.has(id) || (grouping && excluded.has(grouping))) continue;
+      if (!known[id] && !(grouping && known[grouping])) continue;
+      if (enteredRank(skill) !== 0) rankById.set(skill.id, 0);
     }
   }
 
@@ -288,23 +286,50 @@ async function applySkillRanks(actor, settings, { wipe = false } = {}) {
     },
     focus: settings.focus
   }, !wipe);
+
   const assigned = {};
+  const creates = [];
+  const seen = new Set();
   for (const m of slotMembers(slots)) {
+    // Two rows may name the same subskill; they share one rank count.
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
     const rank = ranks[m.id] ?? 0;
     if (m.create) {
       // Only materialize a named subskill that actually drew ranks, so a zero roll
       // doesn't litter the actor with empty Craft/Perform rows.
-      if (rank > 0) updateData[m.path] = { ...m.create, rank };
-    } else {
-      updateData[`${m.path}.rank`] = rank;
+      if (rank > 0) creates.push(await subSkillData(m.create, rank));
+    } else if (rank !== m.current || rankById.has(m.itemId)) {
+      rankById.set(m.itemId, rank);
     }
     if (rank > 0) assigned[m.label] = rank;
   }
 
-  if (Object.keys(updateData).length) await actor.update(updateData);
+  // Only changed ranks are sent: on an unlinked token, each changed skill item is copied
+  // whole into the token's delta.
+  const updates = [...rankById].map(([_id, rank]) => ({ _id, "system.rank": rank }));
+  if (updates.length) await actor.updateEmbeddedDocuments("Item", updates);
+  if (creates.length) await actor.createEmbeddedDocuments("Item", creates);
   Object.assign(result, { status: "applied", dealt, alreadySpent, spent, assigned });
   logSkillResult(actor, result);
   return result;
+}
+
+/** Item data for a new subskill: the pack's copy when the world's packs have one. */
+async function subSkillData({ uuid, data }, rank) {
+  if (uuid) {
+    try {
+      const source = await fromUuid(uuid);
+      if (source) {
+        const copy = game.items.fromCompendium(source);
+        foundry.utils.setProperty(copy, "system.rank", rank);
+        return copy;
+      }
+    } catch (err) {
+      console.warn(`${LOG} Could not load ${uuid}; building the subskill instead.`, err);
+    }
+  }
+  return foundry.utils.mergeObject(foundry.utils.deepClone(data), { "system.rank": rank });
 }
 
 /** Console report for one skill roll, shared by both callers. */
@@ -334,7 +359,7 @@ async function randomizeTokenSkills(tokenDoc) {
 
   // Opt-in: an absent key means "don't wipe", matching the shipped default.
   const result = await applySkillRanks(actor, settings, { wipe: settings.wipeExisting === true });
-  if (result.status === "no-slots" && actor.system?.skills) {
+  if (result.status === "no-slots" && actor.skills?.size) {
     console.warn(`${LOG} Skill randomizer is enabled for ${actor.name} but no skill can receive ranks (empty list, and class skills are off or unavailable). Leaving skills untouched.`);
   }
 }

@@ -63,6 +63,7 @@
   "TR.Title.Actor": "{name} — Randomizer Settings",
   "TR.Button.Randomizer": "Randomizer",
   "TR.Button.RandomizerActive": "Randomizer (Active)",
+  "TR.Notif.SkillIdsMigrated": "Token Randomizer: renamed old skill ids for PF1 v12 in {count} place(s).",
   "TR.Settings.AbilityDefaults.Name": "Ability Randomizer Default Settings",
   "TR.Settings.AbilityDefaults.Hint": "Default settings for the ability score randomizer.",
   "TR.Settings.NameDefaults.Name": "Name Randomizer Default Settings",

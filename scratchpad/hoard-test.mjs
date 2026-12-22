@@ -57,18 +57,24 @@ console.log("\n── source uuid parsing (§15.2) ──");
 console.log("\n── candidate filtering (§15.2) ──");
 {
   const entries = [
-    { _id: "a", name: "gem", type: "loot", system: { price: 100, subType: "treasure" } },
-    { _id: "b", name: "cheap", type: "loot", system: { price: 5 } },
-    { _id: "c", name: "dear", type: "loot", system: { price: 5000 } },
+    // PF1 v12 index shapes: price { base, unit }, full price cached in copper per stack.
+    { _id: "a", name: "gem", type: "loot", system: { price: { base: 100 }, subType: "treasure" } },
+    { _id: "b", name: "cheap", type: "loot", system: { price: { base: 50, unit: "sp" } } },
+    { _id: "c", name: "dear", type: "loot", system: { price: { base: 1000 } }, flags: { pf1: { cache: { price: 500000 } } } },
     { _id: "d", name: "priceless", type: "loot", system: {} },
-    { _id: "e", name: "free", type: "loot", system: { price: 0 } },
-    { _id: "f", name: "nan", type: "loot", system: { price: "lots" } },
+    { _id: "e", name: "free", type: "loot", system: { price: { base: 0 } } },
+    { _id: "f", name: "nan", type: "loot", system: { price: { base: "lots" } } },
   ];
   const src = normalizeSource({ id: "s1", uuid: "Compendium.m.p", categoryId: "gems" });
   const all = candidatesFromIndex(entries, src);
   eq("priceless / zero / NaN entries are dropped", all.length, 3);
   ok("no zero-value candidate survives", all.every(c => c.value > 0));
   eq("uuid is reconstructed from the pack and id", all[0].uuid, "Compendium.m.p.Item.a");
+  eq("a base price in sp is read in gp", all[1].value, 5);
+  eq("the cached full price wins over the base price", all[2].value, 5000);
+  eq("a cached stack price is per item",
+     candidatesFromIndex([{ _id: "g", name: "arrows", type: "ammo",
+       system: { price: { base: 0.05 }, quantity: 20 }, flags: { pf1: { cache: { price: 300 } } } }], src)[0].value, 0.15);
 
   const clamped = candidatesFromIndex(entries, normalizeSource(
     { id: "s1", uuid: "Compendium.m.p", categoryId: "gems", minValue: 10, maxValue: 1000 }));
@@ -83,9 +89,9 @@ console.log("\n── candidate filtering (§15.2) ──");
 console.log("\n── folder filtering ──");
 {
   const entries = [
-    { _id: "a", name: "in", type: "loot", system: { price: 10 }, folder: "f1" },
-    { _id: "b", name: "sub", type: "loot", system: { price: 20 }, folder: "f2" },
-    { _id: "c", name: "out", type: "loot", system: { price: 30 }, folder: "f9" },
+    { _id: "a", name: "in", type: "loot", system: { price: { base: 10 } }, folder: "f1" },
+    { _id: "b", name: "sub", type: "loot", system: { price: { base: 20 } }, folder: "f2" },
+    { _id: "c", name: "out", type: "loot", system: { price: { base: 30 } }, folder: "f9" },
   ];
   const src = normalizeSource({ id: "s1", uuid: "Compendium.m.p", categoryId: "gems" });
   eq("null filter keeps everything", candidatesFromIndex(entries, src, null).length, 3);

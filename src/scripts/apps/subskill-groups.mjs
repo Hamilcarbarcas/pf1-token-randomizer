@@ -3,7 +3,7 @@
 
 import { MODULE_ID } from "../core/const.mjs";
 import { ApplicationV2, HandlebarsApplicationMixin } from "../core/appv2.mjs";
-import { DEFAULT_KNOWN_SUBSKILLS, FALLBACK_ARBITRARY_SKILLS, getKnownSubSkills, getKnownSubSkillsFor, getSubSkillGroups, groupMembers, parseSubSkillList, skillLabel } from "../skills/logic.mjs";
+import { DEFAULT_KNOWN_SUBSKILLS, arbitrarySkillKeys, getKnownSubSkills, getKnownSubSkillsFor, getSubSkillGroups, groupMembers, parseSubSkillList, skillLabel } from "../skills/logic.mjs";
 
 // ─── Subskill Group Manager ──────────────────────────────────────────────────────
 // Defines the named member lists a Craft/Perform/Profession/Art/Lore entry can draw one
@@ -172,11 +172,11 @@ class TokenRandomizerSubSkillGroups extends HandlebarsApplicationMixin(Applicati
     if (!this.knownDraft) {
       const stored = getKnownSubSkills();
       this.knownDraft = {};
-      for (const key of (pf1?.config?.arbitrarySkills ?? FALLBACK_ARBITRARY_SKILLS)) {
+      for (const key of arbitrarySkillKeys()) {
         this.knownDraft[key] = parseSubSkillList(stored[key]);
       }
     }
-    const arbitrary = (pf1?.config?.arbitrarySkills ?? FALLBACK_ARBITRARY_SKILLS);
+    const arbitrary = arbitrarySkillKeys();
 
     // UI-only collapse state, never written to settings. Groups key on their stable id
     // (so reordering keeps it), autocomplete blocks on their skill key. Everything
@@ -207,7 +207,7 @@ class TokenRandomizerSubSkillGroups extends HandlebarsApplicationMixin(Applicati
           skillOptions: skillOptions(g.skill)
         };
       }),
-      // Only the five arbitrary skills can have subskills at all, so only they can host
+      // Only the arbitrary skills (Craft, Perform...) take named subskills, so only they can host
       // a group; each row picks its parent from that short list.
       hasGroups: this.draft.length > 0,
       known: arbitrary.map(key => {
@@ -331,7 +331,7 @@ class TokenRandomizerSubSkillGroups extends HandlebarsApplicationMixin(Applicati
   }
 
   static #onAddGroup(event, target) {
-    const arbitrary = pf1?.config?.arbitrarySkills ?? FALLBACK_ARBITRARY_SKILLS;
+    const arbitrary = arbitrarySkillKeys();
     this.draft.push({ id: `group-${foundry.utils.randomID()}`, name: "", skill: arbitrary[0], members: [] });
     this.render();
   }

@@ -129,8 +129,19 @@ async function itemDataFor(line, encounterId) {
   delete data._id;
   data.system ??= {};
   data.system.quantity = line.qty;
-  // The rolled price is the authority — the budget was spent against it.
-  if (Number.isFinite(line.value)) data.system.price = line.value;
+  // The rolled price is the authority – the budget was spent against it. PF1 adds
+  // masterwork, enhancement and the like on top of the base price, so only the
+  // difference from the item's own price goes into it.
+  if (Number.isFinite(line.value)) {
+    const own = source.system.getValue?.({ single: true, inLowestDenomination: false });
+    const diff = Number.isFinite(own) ? line.value - own : 0;
+    if (Math.abs(diff) >= 0.01) {
+      const rate = pf1.config.currency.standardRate;
+      const { base = 0, unit } = data.system.price ?? {};
+      const baseGp = pf1.utils.currency.merge({ [unit || pf1.config.currency.standard]: Number(base) || 0 }) / rate;
+      data.system.price = { ...(data.system.price ?? {}), base: Math.max(0, Math.round((baseGp + diff) * 100) / 100), unit: "gp" };
+    }
+  }
   data.flags ??= {};
   data.flags[MODULE_ID] = { ...(data.flags[MODULE_ID] ?? {}), [LOOT_FLAG]: { encounterId, lineId: line.id } };
   return data;

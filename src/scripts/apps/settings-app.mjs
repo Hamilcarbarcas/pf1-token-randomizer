@@ -2,13 +2,13 @@
  * header button it is opened from.
  */
 
-import { ABILITY_KEYS, ABILITY_NAMES, COIN_KEYS, COIN_NAMES, DEFAULT_SEGMENT_WEIGHT, MODULE_ID, isRandomizableActor } from "../core/const.mjs";
+import { ABILITY_KEYS, ABILITY_NAMES, COIN_KEYS, COIN_NAMES, DEFAULT_SEGMENT_WEIGHT, MODULE_ID } from "../core/const.mjs";
 import { ApplicationV2, HandlebarsApplicationMixin } from "../core/appv2.mjs";
 import { promptForText } from "../core/util.mjs";
 import { getAllStatMethods } from "../core/stats.mjs";
 import { buildNameSegmentViewModels, loadAdjectiveLists, loadNameDatabase } from "../names/data.mjs";
-import { DEFAULT_SKILL_WEIGHT, SKILL_ALIASES, aliasSkillKeys, clampGroupWeight, clampSkillWeight, computeSkillBudget, computeSpentSkillRanks, getKnownSubSkillsFor, getSkillRegistry, getSubSkillGroupsFor, groupMembers, isArbitrarySkill, isSkillAlias, skillLabel, skillRankCap, useBackgroundSkills } from "../skills/logic.mjs";
-import { getActorNameRandomizerSettings, getActorRandomizerSettings, getActorSkillRandomizerSettings, getActorTreasureRandomizerSettings, getDefaultNameRandomizerSettings, getDefaultRandomizerSettings, getDefaultSkillRandomizerSettings, getDefaultTreasureRandomizerSettings, isAnyRandomizerEnabled, normalizeSkillSettings } from "../core/settings.mjs";
+import { DEFAULT_SKILL_WEIGHT, SKILL_ALIASES, aliasSkillKeys, clampGroupWeight, clampSkillWeight, computeSkillBudget, computeSpentSkillRanks, getKnownSubSkillsFor, getSkillRegistry, getSubSkillGroupsFor, groupMembers, isArbitrarySkill, isClassSkill, isSkillAlias, skillLabel, skillRankCap, useBackgroundSkills } from "../skills/logic.mjs";
+import { getActorNameRandomizerSettings, getActorRandomizerSettings, getActorSkillRandomizerSettings, getActorTreasureRandomizerSettings, getDefaultNameRandomizerSettings, getDefaultRandomizerSettings, getDefaultSkillRandomizerSettings, getDefaultTreasureRandomizerSettings, normalizeSkillSettings } from "../core/settings.mjs";
 import { applySkillRanks, buildNames } from "../randomizers/workers.mjs";
 import { getSkillProfiles, toSkillProfileConfig } from "../skills/profiles.mjs";
 import { GuiseEditor } from "../guises/editor.mjs";
@@ -200,7 +200,6 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
   _prepareSkillContext() {
     const draft = this.draftSkillSettings;
     const registry = getSkillRegistry();
-    const actorSkills = this.actor?.system?.skills ?? {};
 
     const listed = new Set((draft.entries ?? []).map(e => e?.key));
     const excluded = new Set(draft.excluded ?? []);
@@ -225,8 +224,8 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
         // A class skill only in the per-actor dialog; the defaults dialog has no actor.
         // An alias counts as one if any of its members is.
         isClassSkill: alias
-          ? aliasSkillKeys(entry.key, this.actor).some(k => actorSkills[k]?.cs)
-          : !!actorSkills[entry.key]?.cs,
+          ? aliasSkillKeys(entry.key, this.actor).some(k => isClassSkill(this.actor, k))
+          : isClassSkill(this.actor, entry.key),
         // Autocomplete source for the literal-name fields on this parent skill.
         knownId: `tr-known-${entry.key}`,
         known: arbitrary ? getKnownSubSkillsFor(entry.key) : [],
@@ -291,7 +290,7 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
       skillFocusClass: clampGroupWeight(focus.class),
       skillFocusNonClass: clampGroupWeight(focus.nonClass),
       // Only meaningful with an actor in hand; the defaults dialog can't know.
-      skillNoClassSkills: !!this.actor && !Object.values(actorSkills).some(s => s?.cs),
+      skillNoClassSkills: !!this.actor && !this.actor.itemTypes.skill.some(s => s.system.isClassSkill),
       skillWipeExisting: draft.wipeExisting === true,
       skillEntries: entries,
       skillAddOptions: options(listed),
@@ -871,11 +870,6 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
       await this.actor.setFlag(MODULE_ID, "treasureRandomizer", this.draftTreasureSettings);
       await this.actor.setFlag(MODULE_ID, "skillRandomizer", this.draftSkillSettings);
       ui.notifications?.info(game.i18n.format("TR.Notif.ActorSaved", { name: this.actor.name }));
-      const actorRef = this.actor;
-      setTimeout(() => {
-        const sheet = actorRef.sheet;
-        if (sheet?.rendered) updateRandomizerButtonColor(sheet);
-      }, 100);
     }
     this.close();
   }
@@ -889,30 +883,6 @@ class TokenRandomizerSettings extends HandlebarsApplicationMixin(ApplicationV2) 
   }
 }
 
-// Color the button after the sheet renders
-function updateRandomizerButtonColor(sheet) {
-  if (!game.user?.isGM) return;
-  const actor = sheet.actor;
-  if (!isRandomizableActor(actor) || actor.isToken) return;
-  if (actor.prototypeToken?.actorLink) return;
-
-  const randomizerActive = isAnyRandomizerEnabled(actor);
-  // Header buttons are in the window frame, so we must search sheet.element, not the inner html
-  const el = sheet.element?.[0] ?? sheet.element;
-  if (!el) return;
-  const btn = el.querySelector?.(".token-randomizer-settings");
-  if (btn) {
-    if (randomizerActive) {
-      btn.style.color = "#e8a63e";
-      btn.title = game.i18n.localize("TR.Button.RandomizerActive");
-    } else {
-      btn.style.color = "";
-      btn.title = game.i18n.localize("TR.Button.Randomizer");
-    }
-  }
-}
-
 export {
   TokenRandomizerSettings,
-  updateRandomizerButtonColor,
 };

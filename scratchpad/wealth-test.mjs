@@ -1,6 +1,7 @@
 /* Exercises encounter/wealth.mjs (DESIGN.md §14) against stub actors whose items
- * implement just enough of the PF1 item API: isPhysical, type, subType, inContainer,
- * getValue, getTotalCurrency, items.
+ * implement just enough of the PF1 v12 item API: isPhysical, type, subType, inContainer,
+ * system.getValue, system.getCurrency. As in PF1 v12, a container's contents are items of
+ * the actor too: `actor()` lists them beside their container.
  *
  *   node scratchpad/wealth-test.mjs
  */
@@ -26,9 +27,7 @@ function item({ name = "thing", type = "equipment", subType = null, gp = 0,
                 equipped = false, contents = null, currency = 0 } = {}) {
   const it = {
     name, type, subType, isPhysical: true, inContainer: false,
-    system: { equipped },
-    getValue: () => cp(gp),
-    getTotalCurrency: () => cp(currency),
+    system: { equipped, getValue: () => cp(gp), getCurrency: () => cp(currency) },
   };
   if (type === "container") {
     it.items = contents ?? [];
@@ -40,10 +39,11 @@ function item({ name = "thing", type = "equipment", subType = null, gp = 0,
 /** A non-physical item — feats, attacks, spells. Must never be valued. */
 const nonPhysical = (name) => ({ name, type: "feat", isPhysical: false, inContainer: false, system: {} });
 
+const flatten = (items) => items.flatMap(i => [i, ...flatten(i.items ?? [])]);
 const actor = (items, currencyGp = 0) => ({
   name: "stub",
-  items,
-  getTotalCurrency: () => cp(currencyGp),
+  items: flatten(items),
+  system: { getCurrency: () => cp(currencyGp) },
 });
 
 console.log("\n── buckets ──");
@@ -52,7 +52,7 @@ console.log("\n── buckets ──");
     item({ name: "chain shirt", gp: 250, equipped: true }),
     item({ name: "spare sword", type: "weapon", gp: 300 }),
     item({ name: "potion", type: "consumable", gp: 50 }),
-    item({ name: "arrows", type: "loot", subType: "ammo", gp: 10 }),
+    item({ name: "arrows", type: "ammo", gp: 10 }),
   ], 40);
   const r = encounterCarriedValue(a);
   eq("equipped gear", r.parts.equippedGear, 250);
@@ -74,11 +74,11 @@ console.log("\n── sub-gp values survive the gp conversion ──");
   // gp would drift, which is why the module sums copper and converts once at the end.
   const raw = (name, cpValue) => {
     const it = item({ name, type: "loot", subType: "gear" });
-    it.getValue = () => cpValue;
+    it.system.getValue = () => cpValue;
     return it;
   };
   const a = actor(Array.from({ length: 10 }, (_, i) => raw(`trinket ${i}`, 7)));
-  a.getTotalCurrency = () => 0;
+  a.system.getCurrency = () => 0;
   const r = encounterCarriedValue(a);
   eq("ten 7 cp items total 70 cp exactly", r.cp, 70);
   eq("...and 0.7 gp", r.gp, 0.7);
@@ -104,7 +104,7 @@ console.log("\n── the three toggles (§14.2) ──");
     item({ name: "plate", gp: 1500, equipped: true }),
     item({ name: "rope", type: "loot", subType: "gear", gp: 1 }),
     item({ name: "potion", type: "consumable", gp: 50 }),
-    item({ name: "bolts", type: "loot", subType: "ammo", gp: 10 }),
+    item({ name: "bolts", type: "ammo", gp: 10 }),
   ], 100);
   eq("all on", encounterCarriedValue(a).gp, 1661);
   eq("equipped off drops worn gear", encounterCarriedValue(a, { equipped: false }).gp, 161);
@@ -139,7 +139,7 @@ console.log("\n── containers ──");
   eq("everything totals once", r.gp, 287);
   eq("contained items are visited", r.items, 3);
 
-  // The whole reason for walking manually instead of getValue({recursive:true}):
+  // The reason for valuing each item instead of getValue({recursive:true}):
   eq("a toggle reaches INSIDE a container",
      encounterCarriedValue(a, { consumables: false }).gp, 237);
 }
@@ -168,7 +168,7 @@ console.log("\n── degenerate input ──");
 }
 {
   const bad = item({ name: "cursed", gp: 5 });
-  bad.getValue = () => { throw new Error("boom"); };
+  bad.system.getValue = () => { throw new Error("boom"); };
   const a = actor([bad, item({ name: "ok", gp: 7 })]);
   console.log("    (one console error below is expected)");
   eq("an item that throws is skipped, not fatal", encounterCarriedValue(a).gp, 7);

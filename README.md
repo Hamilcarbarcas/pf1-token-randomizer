@@ -6,12 +6,12 @@ A Foundry VTT module for the **Pathfinder 1e** system that randomizes **ability 
 
 ## Requirements
 
-- Foundry VTT v13
-- PF1e system v11.10
+- Foundry VTT v14
+- PF1e system v12.1
 
 ## Features
 
-- **Per-actor configuration.** A *Randomizer* button is added to the header of character and NPC sheets with unlinked tokens. Each actor stores its own settings. The button glows gold when any randomizer is active for that actor.
+- **Per-actor configuration.** A *Randomizer* entry is added to the header menu of character and NPC sheets with unlinked tokens. Each actor stores its own settings. The entry reads *Randomizer (Active)* when any randomizer is on for that actor.
 - **Four independent randomizers**, each toggled on/off separately:
   - **Ability Scores** — generated from a chosen method, then fitted to per-ability min/max constraints with optional priority weighting.
   - **Name** — assembled from modular **segments** (database names, random adjectives, static text) joined left to right, with weighted filters.
@@ -29,7 +29,7 @@ A Foundry VTT module for the **Pathfinder 1e** system that randomizes **ability 
 
 ### Configuring a single actor
 
-Open a character or NPC sheet with an unlinked token and click the **🎲 Randomizer** button in the window header. The dialog has four tabs — enable whichever randomizers you want, configure them, and click **Save**. Settings are stored on that actor. Use **Reset to Defaults** to copy the world default settings back into the dialog.
+Open a character or NPC sheet with an unlinked token, open the sheet's header menu, and choose **🎲 Randomizer**. The dialog has four tabs — enable whichever randomizers you want, configure them, and click **Save**. Settings are stored on that actor. Use **Reset to Defaults** to copy the world default settings back into the dialog.
 
 ### Setting world defaults
 
@@ -189,9 +189,11 @@ Deals out skill ranks when the token is placed.
 
 The budget is **the actor's own legal skill-point total** — there is nothing to type. It is worked out exactly the way the character sheet does: skill points per level from each class, plus the Intelligence modifier, times that class's hit dice, plus favoured-class skill picks and any skill-rank bonus. Racial hit dice count, so bestiary-style NPCs get a budget too. No skill may exceed **max ranks** (the actor's character level), same as on the sheet.
 
+With PF1's *consolidated skills* option on, skill points per level and the Intelligence modifier are each halved, as the sheet counts them.
+
 The tab shows the figure for the actor you're editing (e.g. *"24 ranks · max 5 per skill"*). If it reads **0**, that actor carries no class items at all and nothing will be dealt out — give it a class (racial hit dice count) first.
 
-**Background skills.** If Pathfinder's *background skills* optional rule is switched on in the system settings, the readout splits — e.g. *"24 ranks + 8 background"* — and the two pools obey the rule's asymmetry. Background ranks are spent first and can only land on background skills; adventure ranks are spent afterwards and can go anywhere, background skills included. Background ranks with no background skill available to take them are simply lost, exactly as the rule intends. Note that five of the thirteen background skills are Craft, Perform, Profession, Art and Lore, which need a speciality (see below) before they can take ranks at all.
+**Background skills.** If Pathfinder's *background skills* optional rule is switched on in the system settings, the readout splits — e.g. *"24 ranks + 8 background"* — and the two pools obey the rule's asymmetry. Background ranks are spent first and can only land on background skills; adventure ranks are spent afterwards and can go anywhere, background skills included. Background ranks with no background skill available to take them are simply lost, exactly as the rule intends. Note that five of the thirteen background skills are Artistry, Craft, Lore, Perform and Profession, which need a speciality (see below) before they can take ranks at all.
 
 #### Which skills — three groups, two knobs each
 
@@ -256,7 +258,7 @@ A confirmation shows the actor's budget and how much of it is already spent, the
 
 The button that matches your **Clear existing ranks first** setting is preselected, but the choice made here applies only to this click. If the tab is still enabled when you save, placed tokens roll as well; with the base actor's points already spent, **Fill Unspent** tokens have nothing left to add.
 
-#### Craft, Perform, Profession, Art and Lore
+#### Artistry, Craft, Lore, Perform and Profession
 
 These five skills can't hold ranks on their own row in Pathfinder 1e; their ranks live in individual specialities (*Craft (weapons)*, *Perform (dance)*). Adding one to the **skill list** makes you name at least one speciality for it. Each is matched to an existing one on the actor **by name**, or created if it isn't there — and only if it actually draws ranks, so a zero roll won't litter the sheet with empty rows.
 
@@ -355,7 +357,7 @@ Apply checks every target first: if a token has been deleted, **nothing is writt
 - **Encounter Treasure is GM-only** and never fires on its own — it is a window you open, not something that happens at token placement.
 - **Coin weights are counts, not value.** This changed in this release; a saved distribution using more than one denomination will produce a different spread than before. Single-denomination settings are unaffected.
 - **Skills run after ability scores**, because the rank budget depends on Intelligence — so a randomized Int feeds the number of ranks dealt.
-- **Skill limitations.** Per-actor custom skills (ones you added yourself with the ＋ button on the skills tab) are never listed, never dealt ranks, and never cleared.
+- **Skill limitations.** Per-actor custom skills (ones you added yourself with the ＋ button on the skills tab) are never listed, never dealt ranks, and never cleared. The pickers list the skills of the skill packs chosen in PF1's skill settings, and no others.
 - Randomization runs once per token. A token recreated by a scene/region teleport keeps its rolled values (tracked via a `randomized` token flag).
 - **Obscured names hide, they don't secure.** The substitution happens per client at display time; the real name is still synced to every client and readable via the console. Coverage is limited to chat headers, the combat tracker, and the on-hover canvas nameplate (gap-fill only) — other surfaces (third-party UIs, chat card bodies, and nameplates for tokens whose display mode already shows a name) still show the real name.
 
@@ -394,6 +396,8 @@ tr.registerTreasureProvider(id, { generate });     // supply candidates from you
 tr.computeSkillBudget(actor);            // { adventure, background, total }
 tr.skillRankCap(actor);                  // max ranks in any one skill (character level)
 tr.buildSkillSlots(actor, settings);     // the rows a config produces, and their members
+
+tr.migrateV14({ dryRun, packs });        // rename v13 skill ids in our data; dry run by default
 ```
 
 ### Adjusting the rank budget

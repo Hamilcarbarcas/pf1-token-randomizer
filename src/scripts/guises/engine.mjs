@@ -89,7 +89,7 @@ function hideDisplay(tokenDoc, update) {
   if (revealedFrom !== undefined) {
     // Undo an earlier reveal-raise, unless the GM changed the mode since.
     if (tokenDoc.displayName === M.HOVER) update.displayName = revealedFrom;
-    update[F("-=revealedFrom")] = null;
+    update[F("revealedFrom")] = _del;
     if (tokenDoc.displayName === M.HOVER) return;
   }
   const mode = tokenDoc.displayName;
@@ -106,7 +106,7 @@ function showDisplay(tokenDoc, update) {
   const presented = tokenDoc.getFlag(MODULE_ID, "presentedDisplay");
   if (presented !== undefined) {
     if (mode === ownerVariant(presented)) mode = presented;
-    update[F("-=presentedDisplay")] = null;
+    update[F("presentedDisplay")] = _del;
   }
   if (!grantsPlayers(mode)) {
     update[F("revealedFrom")] = mode;

@@ -33,7 +33,7 @@ import { EncounterPicker, openEncounters } from "./apps/encounter-picker.mjs";
 import { DEFAULT_KNOWN_SUBSKILLS, SKILL_DEFAULTS, buildSkillSlots, computeSkillBudget, seedKnownSubSkills, skillRankCap } from "./skills/logic.mjs";
 import { getActorNameRandomizerSettings, isAnyRandomizerEnabled } from "./core/settings.mjs";
 import { randomizeTokenAbilityScores, randomizeTokenName, randomizeTokenSkills, randomizeTokenTreasure } from "./randomizers/workers.mjs";
-import { TokenRandomizerSettings, updateRandomizerButtonColor } from "./apps/settings-app.mjs";
+import { TokenRandomizerSettings } from "./apps/settings-app.mjs";
 import { TokenRandomizerListManager } from "./apps/list-manager.mjs";
 import { TokenRandomizerStatMethods } from "./apps/stat-methods.mjs";
 import { TokenRandomizerSkillProfiles } from "./apps/skill-profiles.mjs";
@@ -47,10 +47,13 @@ import { PLACEMENT_FLAGS, activeEntryId, entriesFor, getGuiseConfig, guiseActorF
 import { applyGuise, applyStartGuise, revealGuise, setDisposition } from "./guises/engine.mjs";
 import { registerGuiseHud } from "./guises/hud.mjs";
 import { GuiseEditor } from "./guises/editor.mjs";
+import { migrateV14, runWorldMigration } from "./migration/v14-skill-ids.mjs";
 
-// ─── Header Button Hook ────────────────────────────────────────────────────────
+// ─── Sheet header menu entry ───────────────────────────────────────────────────
+// PF1's ApplicationV2 sheets have a header menu, not a row of buttons. The menu is built
+// each time it opens, so the label always says whether a randomizer is on.
 
-Hooks.on("getActorSheetHeaderButtons", (sheet, buttons) => {
+Hooks.on("getHeaderControlsActorSheetPF", (sheet, controls) => {
   if (!game.user?.isGM) return;
 
   const actor = sheet.actor;
@@ -58,19 +61,13 @@ Hooks.on("getActorSheetHeaderButtons", (sheet, buttons) => {
   if (actor.isToken) return;
   if (actor.prototypeToken?.actorLink) return;
 
-  buttons.unshift({
-    label: game.i18n.localize("TR.Button.Randomizer"),
-    class: "token-randomizer-settings",
+  const active = isAnyRandomizerEnabled(actor);
+  controls.unshift({
+    action: "tokenRandomizerSettings",
     icon: "fas fa-dice",
-    onclick: () => {
-      new TokenRandomizerSettings({ actor }).render(true);
-    }
+    label: game.i18n.localize(active ? "TR.Button.RandomizerActive" : "TR.Button.Randomizer"),
+    onClick: () => new TokenRandomizerSettings({ actor }).render(true)
   });
-});
-
-
-Hooks.on("renderActorSheet", (sheet, html) => {
-  updateRandomizerButtonColor(sheet);
 });
 
 // ─── Prototype-token contamination ─────────────────────────────────────────────
@@ -83,7 +80,7 @@ Hooks.on("renderActorSheet", (sheet, html) => {
 /** Remove the placement-only `randomized` mark from an actor's prototype token. */
 async function scrubPrototypeFlag(actor) {
   if (!actor?.prototypeToken?.getFlag?.(MODULE_ID, "randomized")) return false;
-  await actor.update({ [`prototypeToken.flags.${MODULE_ID}.-=randomized`]: null });
+  await actor.update({ [`prototypeToken.flags.${MODULE_ID}.randomized`]: _del });
   console.warn(`${LOG} Cleared inherited "randomized" flag from prototype token of ${actor.name}.`);
   return true;
 }
@@ -99,7 +96,7 @@ async function scrubPrototypeGuiseFlags(actor) {
   const keys = prototypeGuiseFlags(actor);
   if (!keys.length) return false;
   const update = {};
-  for (const k of keys) update[`prototypeToken.flags.${MODULE_ID}.-=${k}`] = null;
+  for (const k of keys) update[`prototypeToken.flags.${MODULE_ID}.${k}`] = _del;
   await actor.update(update);
   return true;
 }
@@ -130,7 +127,7 @@ Hooks.on("createToken", async (tokenDoc, options, userId) => {
   if (inheritedGuise.length) {
     await scrubPrototypeGuiseFlags(tokenDoc.baseActor);
     const update = {};
-    for (const k of inheritedGuise) update[`flags.${MODULE_ID}.-=${k}`] = null;
+    for (const k of inheritedGuise) update[`flags.${MODULE_ID}.${k}`] = _del;
     await tokenDoc.update(update);
   }
   // A token recreated by a region teleport already carries its guise state.
@@ -235,7 +232,7 @@ registerGuiseHud();
 const PRESENTATION_FLAGS = ["obscure", "obscuredName", "guise", "customName", "lastHidden", "defaultName"];
 Hooks.on("updateToken", (tokenDoc, changes) => {
   const flagChanges = changes.flags?.[MODULE_ID] ?? {};
-  const flagsTouched = PRESENTATION_FLAGS.some(k => k in flagChanges || `-=${k}` in flagChanges);
+  const flagsTouched = PRESENTATION_FLAGS.some(k => k in flagChanges);
   if (!flagsTouched && !("disposition" in changes) && !("displayName" in changes)) return;
 
   const hud = canvas.tokens?.hud;
@@ -294,6 +291,8 @@ Hooks.once("setup", () => {
     computeSkillBudget,
     skillRankCap,
     buildSkillSlots,
+    // Cutover: old skill ids in our settings and flags. The world part runs by itself.
+    migrateV14,
     // Encounter treasure value model (DESIGN.md §13), exposed for the same reason:
     // the CR arithmetic is checkable from console before any UI exists.
     treasureForCR,
@@ -444,8 +443,14 @@ for (const hook of ["updateCompendium", "createItem", "updateItem", "deleteItem"
   });
 }
 
-// Settings writes need a logged-in GM, so the one-time speciality seed waits for `ready`.
-Hooks.once("ready", () => {
+// Settings writes need a logged-in GM, so the one-time jobs wait for `ready`. The skill id
+// migration goes first: the seed reads the speciality lists under their new keys.
+Hooks.once("ready", async () => {
+  try {
+    await runWorldMigration();
+  } catch (err) {
+    console.error(`${LOG} v14 skill id migration failed.`, err);
+  }
   seedKnownSubSkills().catch(err => console.error(`${LOG} Seeding speciality lists failed.`, err));
 });
 
@@ -722,7 +727,7 @@ Hooks.once("init", () => {
     default: []
   });
 
-  // Named member lists a Craft/Perform/Profession/Art/Lore entry can draw one subskill
+  // Named member lists a Craft/Perform/Profession/Artistry/Lore entry can draw one subskill
   // from. Each declares the parent skill it belongs to.
   game.settings.register(MODULE_ID, "subskill-groups", {
     name: "TR.Settings.SubSkillGroups.Name",
@@ -741,6 +746,14 @@ Hooks.once("init", () => {
     config: false,
     type: Object,
     default: foundry.utils.deepClone(DEFAULT_KNOWN_SUBSKILLS)
+  });
+
+  // Which data migration this world has taken; see migration/v14-skill-ids.mjs.
+  game.settings.register(MODULE_ID, "migration-version", {
+    scope: "world",
+    config: false,
+    type: Number,
+    default: 0
   });
 
   // Which seed revision this world has taken; see seedKnownSubSkills().

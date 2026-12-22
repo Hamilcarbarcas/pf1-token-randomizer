@@ -464,7 +464,7 @@ class EncounterTreasureApp extends HandlebarsApplicationMixin(ApplicationV2) {
         img: item.img,
         type: item.type,
         subType: item.system?.subType ?? null,
-        value: Number(item.system?.price) || 0,
+        value: item.system?.getValue?.({ single: true, inLowestDenomination: false }) || 0,
         qty: 1,
         locked: true,          // a hand-picked item is not something a re-roll should eat
         categoryId: null,
