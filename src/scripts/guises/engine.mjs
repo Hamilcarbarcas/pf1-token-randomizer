@@ -149,7 +149,8 @@ async function applyGuise(tokenDoc, entryId, options = {}) {
     update[F("obscure")] = true;
     update[F("obscuredName")] = entry.presented;
     update[F("lastHidden")] = entry.id;
-    if (!wasHidden) hideDisplay(tokenDoc, update);
+    // No guise yet: the randomizer hid this name at placement and left the display mode alone.
+    if (!wasHidden || !tokenDoc.getFlag(MODULE_ID, "guise")) hideDisplay(tokenDoc, update);
   } else {
     update[F("obscure")] = false;
     if (wasHidden) showDisplay(tokenDoc, update);

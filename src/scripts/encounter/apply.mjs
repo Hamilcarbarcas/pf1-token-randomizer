@@ -187,12 +187,16 @@ async function applyEncounter(record, { equipDefault = true } = {}) {
 
     if (payload.length) {
       try {
-        const created = await actor.createEmbeddedDocuments("Item", payload.map(p => p.data));
+        // Created documents come back in any order, so each one is found by its id.
+        for (const p of payload) p.data._id = foundry.utils.randomID();
+        const byId = new Map((await actor.createEmbeddedDocuments("Item", payload.map(p => p.data), { keepId: true })).map(i => [i.id, i]));
+        const made = payload.filter(p => byId.has(p.data._id));
+        const created = made.map(p => byId.get(p.data._id));
         applied.items.push({ actorUuid: actor.uuid, itemIds: created.map(i => i.id) });
 
         // Equipping is a second pass: it needs the created ids, and it may have to
         // unequip an incumbent that the same call just competed with (§17.4).
-        const plan = equipPlanFor(actor, created, payload.map(p => p.line), equipDefault);
+        const plan = equipPlanFor(actor, created, made.map(p => p.line), equipDefault);
         if (plan.length) await actor.updateEmbeddedDocuments("Item", plan);
       } catch (err) {
         console.error(`${LOG} Could not create loot on ${actor.name}:`, err);
